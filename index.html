@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f2f5fa">
+  <title>青看板ジェネレーター</title>
+  <link rel="stylesheet" href="./style.css">
+  <script src="./assets/opentype.min.js" defer></script>
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">↟</span>
+        <div>
+          <h1>青看板ジェネレーター</h1>
+          <p>北海道の一般道路案内標識</p>
+        </div>
+      </div>
+      <div class="toolbar">
+        <label class="template-control">標識の種類
+          <select id="template"></select>
+        </label>
+        <button id="download" class="primary" type="button" disabled>SVGを保存</button>
+      </div>
+    </div>
+  </header>
+  <main class="workspace">
+    <section class="preview-panel panel" aria-labelledby="preview-title">
+      <header class="panel-heading">
+        <h2 id="preview-title">プレビュー</h2>
+        <span id="sign-code" class="sign-code"></span>
+      </header>
+      <div id="stage" class="stage"></div>
+      <div class="preview-caption">
+        <span id="dimensions"></span>
+        <span>文字をドラッグして移動</span>
+      </div>
+      <p id="font-status" class="feedback" role="status">書体を読み込んでいます。</p>
+      <details id="arial-loader" class="font-loader" hidden>
+        <summary>英数字の書体 <span id="latin-font-name"></span></summary>
+        <button id="arial-local" class="secondary" type="button" hidden>端末の Arial Bold を使う</button>
+        <label class="font-file">Arial Bold ファイル
+          <input id="arial-file" type="file" accept=".ttf,.otf">
+        </label>
+        <p id="arial-error" class="feedback" role="status"></p>
+      </details>
+      <details class="sources">
+        <summary>寸法と出典 <span>暫定テンプレート</span></summary>
+        <p>板面寸法は国土交通省の標準例を使用しています。縁線・矢印・路線マーク・文字配置・反射材の色は製作図面と未照合です。</p>
+        <a href="https://www.mlit.go.jp/road/sign/sign/annai/hqa04.htm">国土交通省「案内標識の文字の大きさ」</a>
+        <p><a href="./template-sources.md">テンプレートの寸法記録</a></p>
+      </details>
+    </section>
+    <section class="editor-panel panel" aria-labelledby="editor-title">
+      <header class="panel-heading">
+        <h2 id="editor-title">標識を編集</h2>
+      </header>
+      <label class="frame-control">外枠<select id="frame"></select></label>
+      <div id="directions" class="directions" aria-label="編集する方向" role="group"></div>
+      <div class="fields">
+        <div class="field-grid">
+          <label>地名<input id="place" type="text" autocomplete="off"></label>
+          <label>ローマ字<input id="roman" type="text" autocomplete="off" spellcheck="false"></label>
+        </div>
+        <p id="selection-status" role="status" class="feedback"></p>
+        <div class="field-grid">
+          <label>路線種別
+            <select id="route">
+              <option value="none">なし</option>
+              <option value="national">国道</option>
+              <option value="prefectural">道道</option>
+            </select>
+          </label>
+          <label>路線番号<input id="number" type="text" inputmode="numeric" autocomplete="off"></label>
+          <label class="number-size">番号の大きさ
+            <span class="unit"><input id="number-size" type="number" min="50" max="120" step="1" inputmode="numeric" value="100"><span>%</span></span>
+          </label>
+        </div>
+      </div>
+      <section class="position">
+        <header class="position-heading">
+          <h3>文字の位置</h3>
+          <button id="reset" type="button" class="secondary">位置を戻す</button>
+        </header>
+        <p>基準位置からの移動量。プレビュー上では矢印キーでも調整できます。</p>
+        <div class="field-grid">
+          <label>水平<span class="unit"><input id="offset-x" type="number" step="1"><span>mm</span></span></label>
+          <label>垂直<span class="unit"><input id="offset-y" type="number" step="1"><span>mm</span></span></label>
+        </div>
+      </section>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" viewBox="0 0 600 800">
+  <title>道道1号</title>
+  <path d="M176 153 L424 153 C441 153 453 162 462 177 L582 385 C592 401 594 414 582 434 L462 642 C453 657 441 667 424 667 L176 667 C159 667 147 657 138 642 L18 434 C6 414 8 401 18 385 L138 177 C147 162 159 153 176 153Z" fill="#0640f6" stroke="#fff" stroke-width="11"/>
+  <path d="M4 6Q9 11 13 18M2 34H10Q13 34 13 38V53M2 65Q9 59 13 53Q20 65 37 65H65M19 11H65M29 3Q34 6 37 11M54 3L49 11M43 12L38 21M28 22H62Q65 22 65 25V52Q65 55 62 55H28Q25 55 25 52V25Q25 22 28 22ZM25 33H65M25 44H65" transform="translate(188 188)" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M4 6Q9 11 13 18M2 34H10Q13 34 13 38V53M2 65Q9 59 13 53Q20 65 37 65H65M19 11H65M29 3Q34 6 37 11M54 3L49 11M43 12L38 21M28 22H62Q65 22 65 25V52Q65 55 62 55H28Q25 55 25 52V25Q25 22 28 22ZM25 33H65M25 44H65" transform="translate(342 188)" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M3 23H23M23 3V65M3 59Q12 55 23 48M41 3V58Q41 64 47 64H60Q66 64 66 51M42 29Q53 24 64 17" transform="translate(154 548)" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M4 5L13 10M2 25L10 29M2 64Q7 56 12 44M26 3Q22 14 15 22M24 10H62M22 22H57Q55 40 52 56Q51 64 43 65M22 22Q20 38 16 56H60M17 38H63M39 22L34 56" transform="translate(269 548)" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M4 6Q9 11 13 18M2 34H10Q13 34 13 38V53M2 65Q9 59 13 53Q20 65 37 65H65M19 11H65M29 3Q34 6 37 11M54 3L49 11M43 12L38 21M28 22H62Q65 22 65 25V52Q65 55 62 55H28Q25 55 25 52V25Q25 22 28 22ZM25 33H65M25 44H65" transform="translate(377 548)" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M261 301C287 300 304 285 308 260H339V460H300V332H261Z" fill="#fff" transform="translate(0 50)"/>
+</svg>

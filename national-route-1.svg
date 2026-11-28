@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" viewBox="0 0 600 800">
+  <title>国道1号</title>
+  <path d="M300 124.5 C366 124.5 435 134.5 494 150 C563 168.5 601 234 580 303 C539 440 474 553 386 641 C338 685 263 685 214 641 C126 553 61 440 20 303 C-1 234 37 168.5 106 150 C165 134.5 234 124.5 300 124.5Z" fill="#0d00fa" stroke="#fff" stroke-width="18"/>
+  <path d="M6 5H56Q60 5 60 9V60Q60 65 56 65H6Q2 65 2 60V9Q2 5 6 5ZM11 17H51M12 33H50M10 53H52M30 17V53M38 38Q43 42 45 47" transform="translate(200 155)" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M4 6Q9 11 13 18M2 34H10Q13 34 13 38V53M2 65Q9 59 13 53Q20 65 37 65H65M19 11H65M29 3Q34 6 37 11M54 3L49 11M43 12L38 21M28 22H62Q65 22 65 25V52Q65 55 62 55H28Q25 55 25 52V25Q25 22 28 22ZM25 33H65M25 44H65" transform="translate(332 154)" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M216 546V503H227C241 503 242 525 228 525H217M228 525C239 525 236 539 240 546M265 502C246 502 246 547 265 547S284 502 265 502ZM293 503V534Q293 546 304 546T315 534V503M328 503H349M338.5 504V546M384 503H364V546H384M364 523H381" transform="translate(0 0)" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="square" stroke-linejoin="round"/>
+  <path d="M261 301C287 300 304 285 308 260H339V460H300V332H261Z" fill="#fff"/>
+</svg>
