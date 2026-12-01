@@ -1,74 +1,302 @@
-import { board, directions, frames, templates } from "./templates.js";
-import { shields } from "./route-art.js";
-import { constrain, drawSign, onBoard, svgNode, textBlocks, usesLatinFont, warningsFor } from "./sign.js";
+import { arrowLabels, arrowPart, board, boardBlues, bridgeDefaults, customArrow, defaultBoardBlue, defaultLineGap, defaultRoadFlatMargin, expresswayPanel, frames, isSingleLineText, junctions, ringPoints, roundaboutDefaults, templates, textBoxDefaults } from "./templates.js";
+import { arrowAnchors, arrowEnds, arrowSnapGuides, boxAnchors, snapArrow } from "./arrow-snap.js";
+import { layoutKey, minFigureScale, newItem, normalizeNumber, normalizeSize, normalizeTextWidth, restoreEditor, sizeLimits, starterItems, storageKey, templateFor } from "./editor-state.js";
+import { constrain, drawSign, geometryFor, onBoard, ringPath, roadOverlaps, signLayerOrder, svgNode, usesLatinFont, warningsFor } from "./sign.js";
+import { arcRoadOutline, arcRoadPart, cornerRoadPart, defaultRoadWidth, joinedRoadParts, maxEndRetraction, recognizeRoadNetwork, roadArrowModes, roadArrowOutline, roadPart, roadWidth, straightRoadJoin } from "./road-drawing.js";
 
-const storageKey = "aokan-generator:v1";
 const byId = id => document.getElementById(id);
 const controls = {
-  template: byId("template"), stage: byId("stage"), directions: byId("directions"),
-  frame: byId("frame"),
-  place: byId("place"), roman: byId("roman"), route: byId("route"), number: byId("number"),
-  numberSize: byId("number-size"),
-  dx: byId("offset-x"), dy: byId("offset-y"), reset: byId("reset"), download: byId("download"),
+  template: byId("template"), junction: byId("junction"), frame: byId("frame"),
+  boardBlue: byId("board-blue"),
+  boardWidth: byId("board-width"), boardHeight: byId("board-height"),
+  badgeName: byId("badge-name"), badgeCode: byId("badge-code"), badgeSubtitle: byId("badge-subtitle"),
+  stage: byId("stage"), selection: byId("selection"), inspector: byId("inspector"),
+  place: byId("place"), roman: byId("roman"), distance: byId("distance"), singleText: byId("single-text"),
+  spacing: byId("letter-spacing"), lineGap: byId("line-gap"),
+  textWidth: byId("text-width"), japaneseWidth: byId("japanese-width"), romanWidth: byId("roman-width"),
+  route: byId("route"), number: byId("number"), size: byId("item-size"), routeScale: byId("route-scale"),
+  dx: byId("offset-x"), dy: byId("offset-y"), reset: byId("reset"),
+  resetLayout: byId("reset-layout"), download: byId("download"),
   fontStatus: byId("font-status"), selectionStatus: byId("selection-status"),
   arialLoader: byId("arial-loader"), arialLocal: byId("arial-local"),
   arialFile: byId("arial-file"), arialError: byId("arial-error"),
 };
-const has = (items, key) => Object.hasOwn(items, key);
-
-function normalizeNumber(value, route) {
-  const limit = shields[route]?.digits ?? 4;
-  return value.replace(/[０-９]/g, char => String(char.charCodeAt(0) - 0xff10))
-    .replace(/[^0-9]/g, "").slice(0, limit);
+const kindLabel = { text: "地名・ローマ字", label: "単体テキスト", textbox: "テキストボックス", route: "路線番号", distance: "距離表示", roadname: "道路通称名", expressway: "高速道路番号", noentry: "進入禁止", bridge: "橋" };
+const hasTextWidth = kind => kind === "text" || kind === "distance" || kind === "label";
+const state = restoreEditor();
+const currentBlue = () => boardBlues[state.boardBlue].color;
+let selectedArrow = null;
+let selectedBadgePart = "";
+let multiSelectMode = false;
+let drawingRoad = null;
+let roadJoin = null;
+let placement = null;
+let clipboard;
+byId("multi-select-mode").addEventListener("click", () => {
+  multiSelectMode = !multiSelectMode;
+  byId("multi-select-mode").setAttribute("aria-pressed", String(multiSelectMode));
+});
+const selectedIds = new Set();
+const selectedArrows = new Set();
+function selectionCount() { return selectedIds.size + selectedArrows.size; }
+function clearSelection() { selectedIds.clear(); selectedArrows.clear(); selectedBadgePart = ""; }
+function normalizeSelection() {
+  const ids = new Set(currentItems().map(item => item.id));
+  for (const id of selectedIds) if (!ids.has(id)) selectedIds.delete(id);
+  const active = currentTemplate();
+  for (const index of selectedArrows) if (!active.arrows[index] || active.hiddenArrows[index]) selectedArrows.delete(index);
 }
-
-function normalizeNumberSize(value) {
-  if (!Number.isFinite(value)) return 100;
-  const { min, max } = controls.numberSize;
-  return Math.max(Number(min), Math.min(Number(max), Math.round(value)));
-}
-
-function restore() {
-  let saved;
-  try {
-    saved = JSON.parse(localStorage.getItem(storageKey));
-  } catch {
-    // The editor also works when browser storage is unavailable.
+const headDirections = ["straight", "left", "right", "diagonal"];
+function arrowEndAdjustments(spec, head, tail, movingEnd = "head") {
+  head = Number.isFinite(head) ? head : 0;
+  tail = Number.isFinite(tail) ? tail : 0;
+  if (spec.line?.length === 2) {
+    const [[x1, y1], [x2, y2]] = spec.line;
+    const span = Math.hypot(x2 - x1, y2 - y1);
+    // Keep the two ends distinct in floating-point calculations.
+    const usable = maxEndRetraction(span);
+    if (movingEnd === "tail") tail = Math.max(-usable - head, tail);
+    else head = Math.max(-usable - tail, head);
+    return { head, tail, headMin: -usable - tail, tailMin: -usable - head };
   }
-  const values = Object.fromEntries(Object.keys(templates).map(id => [
-    id, Object.fromEntries(Object.entries(directions).map(([key, defaults]) => {
-      const entry = saved?.values?.[id]?.[key];
-      const route = has(shields, entry?.route) || entry?.route === "none" ? entry.route : defaults.route;
-      return [key, {
-        place: typeof entry?.place === "string" ? entry.place : defaults.place,
-        roman: typeof entry?.roman === "string" ? entry.roman : defaults.roman,
-        route,
-        number: normalizeNumber(typeof entry?.number === "string" ? entry.number : defaults.number, route),
-        numberSize: normalizeNumberSize(entry?.numberSize),
-        dx: Number.isSafeInteger(entry?.dx) ? entry.dx : 0,
-        dy: Number.isSafeInteger(entry?.dy) ? entry.dy : 0,
-      }];
-    })),
-  ]));
-  return {
-    id: has(templates, saved?.id) ? saved.id : "advance",
-    frame: has(frames, saved?.frame) ? saved.frame : "line",
-    selected: has(directions, saved?.selected) ? saved.selected : "straight",
-    values,
-  };
+  const headMin = spec.headMin ?? -200, tailMin = spec.tailMin ?? -600;
+  return { head: Math.max(headMin, head), tail: Math.max(tailMin, tail), headMin, tailMin };
 }
-
-const state = restore();
-const currentTemplate = () => templates[state.id];
-const currentValues = () => state.values[state.id];
-const currentEntry = () => currentValues()[state.selected];
+const radiansPerDegree = Math.PI / 180;
+const arrowSize = value => Number.isFinite(value) ? Math.max(25, value) : 100;
+const arrowScale = settings => arrowSize(settings.size) / 100;
+const arrowDefaultWidth = spec => spec?.baseWidth ?? (spec?.ringCenter ? roundaboutDefaults.width : defaultRoadWidth);
+const arrowMaxWidth = spec => spec?.ringCenter ? roundaboutDefaults.radius - roundaboutDefaults.minInnerRadius
+  : Math.max(600, arrowDefaultWidth(spec));
+const arrowMinWidth = spec => Math.min(20, arrowDefaultWidth(spec));
+function arrowRoadWidth(settings, spec) {
+  const value = settings.roadWidth ?? settings.startWidth ?? settings.endWidth;
+  return Number.isFinite(value) ? roadWidth(value, arrowMinWidth(spec), arrowMaxWidth(spec)) : arrowDefaultWidth(spec);
+}
+const supportsRoadArrows = spec => spec?.road && spec.line && !spec.roadStyle && !spec.circular?.closed;
+const roadArrowMode = (spec, settings) => supportsRoadArrows(spec) && roadArrowModes.includes(settings.roadArrows)
+  ? settings.roadArrows : "none";
+const roundTenth = value => Math.round(value * 10) / 10;
+const boardExtent = (value, minimum) => Number.isFinite(value)
+  ? Math.max(minimum, Math.min(10000, Math.round(value / 100) * 100)) : minimum;
+const rotationAngle = value => Number.isFinite(value)
+  ? ((Math.round((value % 360) * 1000) + 360000) % 360000) / 1000 : 0;
+const snapRotation = angle => Math.round(angle / 15) * 15;
+// A sketched straight road keeps its original heading even when its edits are reset.
+const arrowRotation = (spec, settings) => spec.baseAngle === undefined ? rotationAngle(settings.angle)
+  : spec.baseAngle + (Number.isFinite(settings.angle) ? settings.angle % 360 : 0);
+function rotateVector([x, y], angle) {
+  const cos = Math.cos(angle * radiansPerDegree), sin = Math.sin(angle * radiansPerDegree);
+  return [x * cos - y * sin, x * sin + y * cos];
+}
+const vectorAngle = ([x, y]) => Math.atan2(y, x) / radiansPerDegree;
+function arrowSettings(index) {
+  return state.arrowTransforms[layoutKey(state.id, state.junction)]?.[index] ?? {};
+}
+function activeArrowLayout() {
+  const template = templateFor(state.id, state.junction);
+  const added = state.addedArrows[layoutKey(state.id, state.junction)];
+  if (!added?.length) return template;
+  const arrows = [...template.arrows], arrowSpecs = [...template.arrowSpecs];
+  added.forEach((road, index) => {
+    const { points, ...spec } = customArrow(index, road);
+    arrows.push(points);
+    arrowSpecs.push(spec);
+  });
+  return { ...template, arrows, arrowSpecs };
+}
+function currentTemplate() {
+  const template = activeArrowLayout();
+  const size = state.boardSizes[layoutKey(state.id, state.junction)] ?? {};
+  const width = boardExtent(size.width, board.width);
+  const height = boardExtent(size.height, template.height);
+  const lengths = state.arrowLengths[layoutKey(state.id, state.junction)] ?? {};
+  const arrowPivots = [];
+  const arrowSpecs = [...template.arrowSpecs];
+  const deletedArrows = template.arrows.map((_, index) => arrowSettings(index).hidden === true);
+  const hiddenArrows = deletedArrows.map((deleted, index) => deleted || arrowSettings(index).layerHidden === true);
+  const layerOrder = state.layerOrders[layoutKey(state.id, state.junction)];
+  return { ...template, width, height, blue: currentBlue(), arrowPivots, arrowSpecs, deletedArrows, hiddenArrows, layerOrder, arrows: template.arrows.map((points, index) => {
+    const spec = template.arrowSpecs[index];
+    const settings = arrowSettings(index);
+    const endAdjustments = arrowEndAdjustments(spec, lengths[spec.key], settings.tail);
+    const { head: delta, tail } = endAdjustments;
+    const dx = Number.isFinite(settings.dx) ? settings.dx : 0;
+    const dy = Number.isFinite(settings.dy) ? settings.dy : 0;
+    const angle = arrowRotation(spec, settings);
+    const scale = arrowScale(settings);
+    const xs = points.map(point => point[0]), ys = points.map(point => point[1]);
+    const top = Math.min(...ys);
+    const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (top + Math.max(...ys)) / 2;
+    const lineWidth = arrowRoadWidth(settings, spec);
+    const roadArrows = roadArrowMode(spec, settings);
+    const shaftArrow = spec.line && !spec.road;
+    let ends = spec, circular = spec.circular;
+    if (circular && (delta || tail || lineWidth !== arrowDefaultWidth(spec))) {
+      const part = arcRoadPart(spec.key, spec.line, lineWidth, circular.closed, tail, delta);
+      points = part.points;
+      ends = part;
+      circular = part.circular;
+      arrowSpecs[index] = { ...spec, curved: Boolean(circular), circular,
+        headIndices: part.headIndices, tailIndices: part.tailIndices };
+    } else if (spec.ringCenter && lineWidth !== arrowDefaultWidth(spec)) {
+      points = ringPoints(...spec.ringCenter, lineWidth);
+    } else if (shaftArrow && (delta || tail || lineWidth !== arrowDefaultWidth(spec))) {
+      const line = [...spec.line];
+      line[0] = line[0].map((value, i) => value + spec.tail[i] * tail);
+      line[line.length - 1] = line.at(-1).map((value, i) => value + spec.head[i] * delta);
+      points = arrowPart(spec.key, line, lineWidth, lineWidth).points;
+    } else if (spec.line && (lineWidth !== arrowDefaultWidth(spec) || roadArrows !== "none")) {
+      const part = spec.endWidth ? cornerRoadPart(spec.key, spec.line, lineWidth, spec.endWidth * lineWidth / spec.baseWidth)
+        : roadPart(spec.key, spec.line, lineWidth, lineWidth, spec.curved);
+      points = part.points;
+      arrowSpecs[index] = { ...spec, headIndices: part.headIndices, headPointIndices: part.headPointIndices, tailIndices: part.tailIndices };
+    }
+    if ((angle || spec.circular) && (ends.head || ends.tail)) {
+      arrowSpecs[index] = { ...arrowSpecs[index], capDirections: {
+        head: ends.head && rotateVector(ends.head, angle),
+        tail: ends.tail && rotateVector(ends.tail, angle),
+      } };
+    }
+    const { headIndices, tailIndices } = arrowSpecs[index];
+    const resized = spec.circular || shaftArrow ? points : points.map(([px, py], i) => {
+      const movesWithHead = headIndices ? headIndices.includes(i) : i < 3 || i >= points.length - 2;
+      const [hx, hy] = spec.head && movesWithHead ? spec.head : [0, 0];
+      const [tx, ty] = tailIndices?.includes(i) ? spec.tail : [0, 0];
+      return [px + hx * delta + tx * tail, py + hy * delta + ty * tail];
+    });
+    const transformPoint = ([x, y]) => {
+      if (!angle && scale === 1) return [x + dx, y + dy];
+      const [rx, ry] = rotateVector([(x - cx) * scale, (y - cy) * scale], angle);
+      return [cx + dx + rx, cy + dy + ry];
+    };
+    const placed = resized.map(transformPoint);
+    if (spec.roadStyle === "overpass") {
+      const rim = Number.isFinite(settings.overpassRim) ? Math.max(0, settings.overpassRim) : lineWidth * 0.35;
+      arrowSpecs[index] = { ...arrowSpecs[index], overpassRim: rim * scale };
+    }
+    const drawing = circular ? arcRoadOutline({
+      ...circular, center: transformPoint(circular.center), radius: circular.radius * scale,
+      width: circular.width * scale, start: circular.start + angle * radiansPerDegree,
+      startExtension: circular.startExtension * scale, endExtension: circular.endExtension * scale,
+    }, roadArrows) : roadArrows === "none" ? null : roadArrowOutline(placed, roadArrows, arrowSpecs[index].curved);
+    if (drawing) arrowSpecs[index] = { ...arrowSpecs[index], roadArrows, arrowDrawing: drawing };
+    arrowSpecs[index] = { ...arrowSpecs[index], endAdjustments };
+    const frameAngle = spec.baseAngle === undefined ? 0 : angle;
+    const corners = drawing ? rotatedCorners(drawing.points, frameAngle)
+      : boxAnchors(pointBounds(resized)).slice(0, 4).map(transformPoint);
+    const bends = !spec.curved && spec.line ? spec.line.slice(1, -1).map(transformPoint) : [];
+    arrowPivots.push({ x: cx + dx, y: cy + dy, corners, bends });
+    return placed;
+  }) };
+}
+const currentFrame = () => frames[state.frame];
+function currentItems() {
+  const key = layoutKey(state.id, state.junction);
+  return state.layouts[key] ??= starterItems(currentTemplate());
+}
+const selectedItem = () => currentItems().find(item => item.id === state.selected);
 let font;
 let bundledLatin;
 let arial;
 let fontsLoading = true;
 const latinFont = () => arial ?? bundledLatin;
-let blocks;
+let elements;
+let artwork;
 let drag;
+let resetBackup;
+let zoom = 100;
+const history = { past: [], future: [], current: null, group: null, lastGroup: null };
+
+function snapshot() {
+  return { state: structuredClone(state), arial };
+}
+
+function sameDocument(a, b) {
+  if (!a || !b || a.arial !== b.arial) return false;
+  const { selected: ignoredA, ...documentA } = a.state;
+  const { selected: ignoredB, ...documentB } = b.state;
+  return JSON.stringify(documentA) === JSON.stringify(documentB);
+}
+
+function updateHistoryButtons() {
+  byId("undo").disabled = !(drawingRoad ? drawingRoad.undo : history.past).length;
+  byId("redo").disabled = !(drawingRoad ? drawingRoad.redo : history.future).length;
+}
+
+function recordHistory() {
+  const next = snapshot();
+  if (history.current && !sameDocument(history.current, next)) {
+    if (!history.group || history.group !== history.lastGroup) {
+      history.past.push(history.current);
+      if (history.past.length > 100) history.past.shift();
+    }
+    history.future = [];
+    history.lastGroup = history.group;
+  }
+  history.current = next;
+  updateHistoryButtons();
+}
+
+function travelHistory(backward) {
+  if (drawingRoad) {
+    const from = backward ? drawingRoad.undo : drawingRoad.redo;
+    const to = backward ? drawingRoad.redo : drawingRoad.undo;
+    if (!drag && from.length) {
+      to.push(draftLayerSnapshot());
+      Object.assign(drawingRoad, from.pop());
+      renderRoadDraft();
+    }
+    return;
+  }
+  const source = backward ? history.past : history.future;
+  const destination = backward ? history.future : history.past;
+  if (!source.length) return;
+  endDrag();
+  destination.push(snapshot());
+  const target = source.pop();
+  for (const key of Object.keys(state)) delete state[key];
+  Object.assign(state, structuredClone(target.state));
+  selectedArrow = null;
+  clearSelection();
+  if (state.selected) selectedIds.add(state.selected);
+  arial = target.arial;
+  history.group = null;
+  history.lastGroup = null;
+  resetBackup = null;
+  byId("undo-reset").hidden = true;
+  syncBoard();
+  render();
+  persist();
+  history.current = snapshot();
+  updateHistoryButtons();
+}
+
+byId("undo").addEventListener("click", () => travelHistory(true));
+byId("redo").addEventListener("click", () => travelHistory(false));
+document.addEventListener("keydown", event => {
+  if (event.isComposing || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+  const key = event.key.toLowerCase();
+  if (key !== "z" && key !== "y") return;
+  event.preventDefault();
+  travelHistory(key === "z" && !event.shiftKey);
+});
+document.addEventListener("input", event => {
+  if (event.target?.tagName === "INPUT") history.group = `input:${event.target.id}:${state.selected}`;
+}, true);
+document.addEventListener("focusout", () => { history.group = null; history.lastGroup = null; }, true);
+document.addEventListener("pointerdown", () => { history.group = null; history.lastGroup = null; }, true);
+
+function setZoom(value) {
+  zoom = Math.max(50, Math.min(200, value));
+  controls.stage.style.setProperty("--zoom", `${zoom / 100}`);
+  byId("zoom-reset").textContent = `${zoom}%`;
+  byId("zoom-out").disabled = zoom === 50;
+  byId("zoom-in").disabled = zoom === 200;
+}
+byId("zoom-out").addEventListener("click", () => setZoom(zoom - 25));
+byId("zoom-in").addEventListener("click", () => setZoom(zoom + 25));
+byId("zoom-reset").addEventListener("click", () => setZoom(100));
 
 function persist() {
   try {
@@ -78,47 +306,287 @@ function persist() {
   }
 }
 
-const svg = svgNode("svg", { "aria-label": "標識プレビュー。矢印キーで選択中の文字を移動", tabindex: "0" });
+const svg = svgNode("svg", { tabindex: "0", "aria-label": "標識プレビュー" });
 controls.stage.append(svg);
-const directionButtons = {};
-for (const [key, { label }] of Object.entries(directions)) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.textContent = label;
-  button.addEventListener("click", () => selectDirection(key));
-  controls.directions.append(button);
-  directionButtons[key] = button;
-}
 for (const [key, { name, code }] of Object.entries(templates)) {
   controls.template.add(new Option(`${name}（${code}）`, key));
 }
-for (const [key, { label }] of Object.entries(frames)) {
-  controls.frame.add(new Option(label, key));
+for (const [key, label] of Object.entries(junctions)) controls.junction.add(new Option(label, key));
+for (const [key, { label }] of Object.entries(frames)) controls.frame.add(new Option(label, key));
+for (const [key, { label }] of Object.entries(boardBlues)) controls.boardBlue.add(new Option(label, key));
+
+function itemLabel(item) {
+  if (item.kind === "noentry" || item.kind === "bridge") return kindLabel[item.kind];
+  if (item.kind === "route") return `${item.route === "national" ? "国道" : "道道"}${item.number || "（番号未入力）"}`;
+  if (item.kind === "distance") return item.roman ? `距離表示 ${item.roman}` : kindLabel.distance;
+  if (item.kind === "roadname" || item.kind === "expressway") return `${kindLabel[item.kind]} ${item.place}`;
+  if (isSingleLineText(item.kind)) return [kindLabel[item.kind], item.place.trim()].filter(Boolean).join(" ");
+  return [item.place.trim(), item.roman.trim()].filter(Boolean).join(" / ") || "空のテキスト";
 }
 
 function syncPosition() {
-  const { dx, dy } = currentEntry();
-  controls.dx.value = dx;
-  controls.dy.value = dy;
+  const item = selectedItem();
+  if (!item) return;
+  controls.dx.value = item.dx;
+  controls.dy.value = item.dy;
 }
 
-function syncFields() {
-  const entry = currentEntry();
-  controls.template.value = state.id;
-  controls.frame.value = state.frame;
-  for (const [key, button] of Object.entries(directionButtons)) {
-    button.setAttribute("aria-pressed", String(state.selected === key));
+const itemSizeFieldScale = item => item.kind === "route" ? 1 : (item.figureScale ?? 1);
+
+function syncItemSize(item) {
+  const [min, max] = sizeLimits[item.kind];
+  const factor = itemSizeFieldScale(item);
+  Object.assign(controls.size, {
+    min: roundTenth(min * factor), max: roundTenth(max * factor),
+    step: factor === 1 ? "1" : "0.1", value: roundTenth(item.size * factor),
+  });
+  if (item.kind === "text") syncTextLineGap(item);
+}
+
+const figureSizeScale = item => (item.size / 100) * (item.figureScale ?? 1);
+const textBoxFields = [
+  { input: byId("text-box-width"), key: "boxWidth", initial: textBoxDefaults.width },
+  { input: byId("text-box-height"), key: "boxHeight", initial: textBoxDefaults.height },
+  { input: byId("text-box-padding-x"), key: "boxPaddingX", initial: textBoxDefaults.paddingX },
+  { input: byId("text-box-padding-y"), key: "boxPaddingY", initial: textBoxDefaults.paddingY },
+  { input: byId("text-box-border-width"), key: "boxBorderWidth", initial: textBoxDefaults.borderWidth },
+  { input: byId("text-box-outer-width"), key: "boxOuterWidth", initial: textBoxDefaults.outerWidth },
+  { input: byId("text-box-outer-gap"), key: "boxOuterGap", initial: textBoxDefaults.outerGap },
+];
+const textBoxFillMode = byId("text-box-fill-mode");
+const textBoxColors = [
+  { input: byId("text-box-fill-color"), key: "boxFillColor" },
+  { input: byId("text-box-text-color"), key: "boxTextColor" },
+  { input: byId("text-box-border-color"), key: "boxBorderColor" },
+  { input: byId("text-box-outer-color"), key: "boxOuterColor" },
+];
+
+function badgePartStyle(item, key, writable = false) {
+  if (!writable) return item.badgeParts?.[key] ?? {};
+  return ((item.badgeParts ??= {})[key] ??= {});
+}
+
+function textBoxEditor(item, writable = false) {
+  if (item?.kind === "textbox") return { style: item, defaults: {}, scale: figureSizeScale(item), background: currentBlue() };
+  if (item?.kind !== "expressway" || !selectedBadgePart) return null;
+  const style = badgePartStyle(item, selectedBadgePart, writable);
+  return { style, defaults: expresswayPanel.parts[selectedBadgePart].style,
+    scale: figureSizeScale(item) * (style.size ?? 100) / 100, background: expresswayPanel.color };
+}
+
+function syncTextBoxStyle({ style, defaults, scale, background }) {
+  for (const { input, key, initial } of textBoxFields) input.value = roundTenth((style[key] ?? defaults[key] ?? initial) * scale);
+  textBoxFillMode.value = style.boxFillMode ?? defaults.boxFillMode ?? "board";
+  for (const { input, key } of textBoxColors) {
+    const fill = key === "boxFillColor";
+    input.disabled = fill && textBoxFillMode.value !== "custom";
+    const color = (input.disabled ? undefined : style[key]) ?? (fill ? background : board.white);
+    if (input.value !== color) input.value = color;
   }
-  for (const key of ["place", "roman", "route", "number"]) controls[key].value = entry[key];
-  controls.number.disabled = entry.route === "none";
-  controls.numberSize.value = entry.numberSize;
-  controls.numberSize.disabled = controls.number.disabled || !entry.number;
+}
+
+const badgeDimensions = [["expressway-width", "badgeWidth"], ["expressway-height", "badgeHeight"]];
+
+function syncExpressway(item, { box }) {
+  byId("expressway-width").value = roundTenth(box.x2 - box.x1);
+  byId("expressway-height").value = roundTenth(box.y2 - box.y1);
+  if (!selectedBadgePart) return;
+  const part = badgePartStyle(item, selectedBadgePart), profile = expresswayPanel.parts[selectedBadgePart];
+  byId("expressway-x").value = roundTenth((part.x ?? profile.x) * figureSizeScale(item));
+  byId("expressway-y").value = roundTenth((part.y ?? profile.y) * figureSizeScale(item));
+  byId("expressway-size").value = roundTenth(part.size ?? 100);
+}
+
+function syncTextLineGap(item) {
+  controls.lineGap.value = roundTenth((item.lineGap ?? defaultLineGap) * figureSizeScale(item));
+}
+
+function syncRoadNameMargin(item) {
+  const visible = item.kind === "roadname" && Boolean(item.roadTips);
+  byId("roadname-margin-label").hidden = !visible;
+  if (visible) byId("roadname-margin").value = roundTenth((item.roadFlatMargin ?? defaultRoadFlatMargin) * figureSizeScale(item));
+}
+
+const bridgeFields = [
+  { id: "bridge-length", key: "bridgeLength", min: bridgeDefaults.minLength, initial: bridgeDefaults.length },
+  { id: "bridge-width", key: "bridgeWidth", min: bridgeDefaults.minWidth, initial: bridgeDefaults.width },
+];
+function bridgeSources(template) {
+  return template.arrowSpecs.flatMap((spec, index) => {
+    if (!spec.head || !spec.tail || template.deletedArrows[index]) return [];
+    const { head, tail } = arrowEnds(template.arrows[index], spec);
+    const length = Math.hypot(head[0] - tail[0], head[1] - tail[1]);
+    return Number.isFinite(length) && length > 0.001 ? [{ key: spec.key, label: arrowLabel(spec), length }] : [];
+  });
+}
+
+function linkedBridgeSpan(item, sources) {
+  if (item.bridgeRoad?.layout !== layoutKey(state.id, state.junction)) return undefined;
+  return sources.find(source => source.key === item.bridgeRoad.key)?.length;
+}
+
+const bridgeBaseLength = (item, span) => Math.max(bridgeDefaults.minLength, span / figureSizeScale(item));
+
+function syncBridgeDimensions(item, sources = bridgeSources(currentTemplate())) {
+  const scale = figureSizeScale(item);
+  const length = linkedBridgeSpan(item, sources);
+  const select = byId("bridge-road");
+  const key = item.bridgeRoad?.key ?? "";
+  const options = [["", "連動なし"], ...sources.map(source => [source.key, source.label])];
+  if (key && length === undefined && !options.some(([value]) => value === key)) options.push([key, "連動先の道路線がありません"]);
+  if (options.length !== select.options.length ||
+      options.some(([value, label], index) => value !== select.options[index].value || label !== select.options[index].text)) {
+    select.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
+  }
+  select.value = item.bridgeRoad?.layout === layoutKey(state.id, state.junction) ? key : "";
+  for (const { id, key, min, initial } of bridgeFields) {
+    const input = byId(id);
+    const linked = key === "bridgeLength" && length !== undefined;
+    input.disabled = linked;
+    input.min = roundTenth(min * scale);
+    input.value = roundTenth(linked ? length : (item[key] ?? initial) * scale);
+  }
+}
+
+function syncInspector() {
+  normalizeSelection();
+  const multiple = selectionCount() > 1;
+  const item = selectedItem();
+  if (multiple || item?.kind !== "expressway") selectedBadgePart = "";
+  controls.inspector.hidden = !item || multiple;
+  byId("multi-inspector").hidden = !multiple;
+  byId("multi-title").textContent = `${selectionCount()}項目を選択中`;
+  byId("selection-hint").hidden = Boolean(item) || multiple || Number.isInteger(selectedArrow);
+  if (!item || multiple) return;
+  const { kind } = item;
+  byId("item-title").textContent = kindLabel[kind];
+  byId("text-fields").hidden = kind !== "text";
+  byId("single-text-field").hidden = !isSingleLineText(kind);
+  byId("text-box-fields").hidden = !textBoxEditor(item);
+  byId("expressway-fields").hidden = kind !== "expressway";
+  byId("expressway-part-fields").hidden = !selectedBadgePart;
+  byId("expressway-part").value = selectedBadgePart;
+  byId("distance-field").hidden = kind !== "distance";
+  byId("route-fields").hidden = kind !== "route";
+  byId("badge-fields").hidden = kind !== "roadname" && kind !== "expressway";
+  byId("badge-code-label").hidden = kind !== "expressway";
+  byId("badge-subtitle-label").hidden = kind !== "expressway";
+  byId("roadname-tips-label").hidden = kind !== "roadname";
+  syncRoadNameMargin(item);
+  byId("bridge-fields").hidden = kind !== "bridge";
+  byId("size-label").textContent = kind === "route" ? "番号の大きさ" : kind === "expressway" ? "札全体の大きさ"
+    : kind === "noentry" || kind === "bridge" ? "マークの大きさ" : "文字の大きさ";
+  byId("width-control").hidden = !hasTextWidth(kind);
+  if (hasTextWidth(kind)) controls.textWidth.value = item.widthScale;
+  syncItemSize(item);
+  if (kind === "route") {
+    controls.route.value = item.route;
+    controls.number.value = item.number;
+    controls.routeScale.value = roundTenth((item.figureScale ?? 1) * 100);
+  } else if (kind === "distance") {
+    controls.distance.value = item.roman;
+  } else if (kind === "roadname" || kind === "expressway") {
+    controls.badgeName.value = item.place;
+    controls.badgeCode.value = item.roman;
+    controls.badgeSubtitle.value = item.subtitle;
+    if (kind === "roadname") byId("roadname-tips").value = item.roadTips ?? "both";
+  } else if (kind === "text") {
+    controls.place.value = item.place;
+    controls.roman.value = item.roman;
+    controls.spacing.value = item.spacing ?? "";
+    controls.japaneseWidth.value = item.japaneseWidthScale ?? 100;
+    controls.romanWidth.value = item.romanWidthScale ?? 100;
+  } else if (isSingleLineText(kind)) {
+    controls.singleText.value = item.place;
+  }
   syncPosition();
 }
 
-function selectDirection(key) {
-  state.selected = key;
-  syncFields();
+function syncBoard() {
+  controls.template.value = state.id;
+  controls.junction.value = state.junction;
+  controls.frame.value = state.frame;
+  controls.boardBlue.value = state.boardBlue;
+  controls.boardWidth.value = currentTemplate().width;
+  controls.boardHeight.value = currentTemplate().height;
+  controls.boardHeight.min = templates[state.id].height;
+  syncInspector();
+}
+
+const arrowLabel = spec => spec.label ?? arrowLabels[spec.key];
+function syncOptions(items, template) {
+  const arrowOptions = template.arrowSpecs.flatMap((spec, index) => template.hiddenArrows[index] ? [] : [[`arrow-${index}`, arrowLabel(spec)]]);
+  const options = [["", "選択してください"], ...items.map(item => [item.id, itemLabel(item)]), ...arrowOptions];
+  if (options.length !== controls.selection.options.length ||
+      options.some(([id, label], i) => controls.selection.options[i].value !== id || controls.selection.options[i].text !== label)) {
+    controls.selection.replaceChildren(...options.map(([id, label]) => new Option(label, id)));
+  }
+  controls.selection.value = selectedItem()?.id ?? (selectedArrow === null ? "" : `arrow-${selectedArrow}`);
+}
+
+function renderLayerRows(layers, active) {
+  const list = byId("layers");
+  const rows = [...layers].reverse().map(({ id, label, hidden, selected }) => {
+    const row = document.createElement("div");
+    row.className = "layer-row";
+    const select = document.createElement("button");
+    select.type = "button";
+    select.className = "secondary layer-select";
+    select.dataset.layer = id;
+    select.textContent = label;
+    select.setAttribute("aria-pressed", String(Boolean(selected)));
+    const visibility = document.createElement("button");
+    visibility.type = "button";
+    visibility.className = "secondary layer-visibility";
+    visibility.dataset.visibility = id;
+    visibility.textContent = hidden ? "表示" : "非表示";
+    visibility.setAttribute("aria-label", `${label}を${hidden ? "表示" : "非表示"}`);
+    row.append(select, visibility);
+    return row;
+  });
+  list.replaceChildren(...rows);
+  const index = layers.findIndex(layer => layer.id === active);
+  byId("layer-up").disabled = index < 0 || index === layers.length - 1;
+  byId("layer-down").disabled = index <= 0;
+}
+
+const arrowLayerIndex = id => id?.startsWith("arrow-") ? Number(id.slice(6)) : null;
+const activeLayer = () => Number.isInteger(selectedArrow) && !state.selected ? `arrow-${selectedArrow}` : state.selected;
+
+function renderLayers(items, template) {
+  const itemsById = new Map(items.map(item => [item.id, item]));
+  const layers = signLayerOrder(template, items).map(id => {
+    const item = itemsById.get(id);
+    if (item) return { id, label: itemLabel(item), hidden: item.hidden, selected: selectedIds.has(id) || id === state.selected };
+    const index = arrowLayerIndex(id);
+    return { id, label: arrowLabel(template.arrowSpecs[index]), hidden: template.hiddenArrows[index], selected: selectedArrows.has(index) };
+  });
+  renderLayerRows(layers, selectionCount() > 1 ? "" : activeLayer());
+}
+
+function selectItem(id, additive = false, badgePart = "") {
+  const item = currentItems().find(entry => entry.id === id);
+  if (item) item.hidden = false;
+  if (!additive) clearSelection();
+  if (item) {
+    if (additive && selectedIds.has(id)) selectedIds.delete(id);
+    else selectedIds.add(id);
+  }
+  selectedArrow = [...selectedArrows].at(-1) ?? null;
+  selectedBadgePart = !additive && item?.kind === "expressway" ? badgePart : "";
+  state.selected = selectedIds.has(id) ? id : [...selectedIds].at(-1) ?? "";
+  syncInspector();
+  refresh();
+}
+
+function selectArrow(index, additive = false) {
+  if (!additive) clearSelection();
+  if (additive && selectedArrows.has(index)) selectedArrows.delete(index);
+  else selectedArrows.add(index);
+  selectedArrow = selectedArrows.has(index) ? index : [...selectedArrows].at(-1) ?? null;
+  selectedBadgePart = "";
+  state.selected = [...selectedIds].at(-1) ?? "";
+  syncInspector();
   refresh();
 }
 
@@ -130,122 +598,1164 @@ function boxRect(box, padding, attributes) {
   });
 }
 
+function itemTarget(item, geometry) {
+  const body = boxRect(geometry.box, 12, { fill: "transparent", class: "text-target", "data-item": item.id });
+  if (!geometry.expresswayWorld) return body;
+  const { interior, parts } = geometry.expresswayWorld;
+  const children = Object.entries(parts).flatMap(([key, box]) => {
+    const bounds = { x1: Math.max(box.x1 - 8, interior.x1), y1: Math.max(box.y1 - 8, interior.y1),
+      x2: Math.min(box.x2 + 8, interior.x2), y2: Math.min(box.y2 + 8, interior.y2) };
+    return bounds.x1 < bounds.x2 && bounds.y1 < bounds.y2 ? [boxRect(bounds, 0, {
+      fill: "transparent", class: "text-target", "data-expressway-part": key, "data-expressway-owner": item.id,
+    })] : [];
+  });
+  return svgNode("g", {}, [body, ...children]);
+}
+
+function scaleHandles(corners) {
+  const outward = end => {
+    const vector = corners[end].map((value, i) => value - corners[0][i]);
+    const length = Math.hypot(...vector);
+    return length ? vector.map(value => value / length * Math.max(0, (72 - length) / 2)) : [0, 0];
+  };
+  const horizontal = outward(1), vertical = outward(2);
+  return corners.map(([x, y], index) => {
+    const offset = i => (index % 2 ? 1 : -1) * horizontal[i] + (index >= 2 ? 1 : -1) * vertical[i];
+    const [ax, ay] = corners[3 - index];
+    return svgNode("rect", {
+      x: x + offset(0) - 28, y: y + offset(1) - 28, width: 56, height: 56, rx: 7,
+      class: "scale-handle", "data-scale-corner": index, "data-scale-cursor": (x - ax) * (y - ay) >= 0 ? "nwse" : "nesw",
+    }, [svgNode("title", {}, ["拡大・縮小"])]);
+  });
+}
+
+function syncArrowMeasurement(input, value, min, scale, max) {
+  Object.assign(input, { value: roundTenth(value * scale), min: roundTenth(min * scale) });
+  if (Number.isFinite(max)) input.max = roundTenth(max * scale);
+  else input.removeAttribute("max");
+}
+
 function render() {
+  if (drawingRoad) { renderRoadDraft(); return; }
   const template = currentTemplate();
-  const values = currentValues();
+  const frame = currentFrame();
+  const items = currentItems();
   const latin = latinFont() ?? font;
-  blocks = textBlocks(template, values, font, latin);
-  const { defs, painted, obstacles } = drawSign(template, values, blocks, latin, frames[state.frame]);
-  svg.setAttribute("viewBox", `0 0 ${board.width} ${template.height}`);
-  svg.setAttribute("width", board.width);
+  const sources = items.some(item => item.kind === "bridge") ? bridgeSources(template) : [];
+  elements = Object.fromEntries(items.map(item => [item.id, geometryFor(item, font, latin, linkedBridgeSpan(item, sources))]));
+  const layers = items.filter(item => !item.hidden);
+  artwork = drawSign(template, items, elements, frame);
+  const joined = previewRoadJoin(template);
+  svg.setAttribute("viewBox", `0 0 ${template.width} ${template.height}`);
+  svg.setAttribute("width", template.width);
   svg.setAttribute("height", template.height);
-  svg.setAttribute("aria-label", `標識プレビュー。矢印キーで${directions[state.selected].label}の文字を移動`);
-  svg.style.aspectRatio = `${board.width} / ${template.height}`;
-  const selected = blocks[state.selected];
-  const hitTargets = Object.entries(blocks).map(([key, { box }]) => boxRect(box, 15, {
-    fill: "transparent", class: "text-target", "data-direction": key,
-  }));
-  const frame = boxRect(selected.box, 23, {
+  svg.style.aspectRatio = `${template.width} / ${template.height}`;
+  const selected = selectedItem();
+  if (selected?.kind === "bridge" && selectionCount() <= 1) syncBridgeDimensions(selected, sources);
+  const badgePartBox = selected && elements[selected.id].expresswayWorld?.parts[selectedBadgePart];
+  if (selected && selectionCount() <= 1) {
+    if (selected.kind === "expressway") syncExpressway(selected, elements[selected.id]);
+    const editor = textBoxEditor(selected);
+    if (editor) syncTextBoxStyle(editor);
+  }
+  const chosenArrow = Number.isInteger(selectedArrow) && !template.hiddenArrows[selectedArrow] ? template.arrows[selectedArrow] : null;
+  const lengths = state.arrowLengths[layoutKey(state.id, state.junction)] ?? {};
+  const arrowInspector = byId("arrow-inspector");
+  arrowInspector.hidden = !chosenArrow || selectionCount() > 1;
+  if (chosenArrow) {
+    const settings = arrowSettings(selectedArrow);
+    const scale = arrowScale(settings);
+    const spec = template.arrowSpecs[selectedArrow];
+    const ends = spec.endAdjustments;
+    byId("arrow-title").textContent = arrowLabel(spec);
+    byId("arrow-reset").textContent = spec.road ? "道路線を戻す" : "矢印を戻す";
+    byId("remove-arrow").textContent = spec.road ? "道路線を削除" : "矢印を削除";
+    byId("arrow-x").value = roundTenth(settings.dx ?? 0);
+    byId("arrow-y").value = roundTenth(settings.dy ?? 0);
+    byId("arrow-angle").value = rotationAngle(arrowRotation(spec, settings));
+    byId("arrow-size").value = roundTenth(arrowSize(settings.size));
+    byId("arrow-head-label").textContent = spec.circular ? "終点側の直線延長" : "終点側の伸縮";
+    byId("arrow-tail-label").textContent = spec.circular ? "始点側の直線延長" : "始点側の伸縮";
+    byId("arrow-head").closest("label").hidden = !spec.head;
+    syncArrowMeasurement(byId("arrow-head"), ends.head, ends.headMin, scale);
+    syncArrowMeasurement(byId("arrow-tail"), ends.tail, ends.tailMin, scale);
+    byId("arrow-tail").closest("label").hidden = !spec.tail;
+    byId("road-width-field").hidden = !(spec.line || spec.ringCenter);
+    const maxWidth = spec.circular ? Math.min(600, spec.circular.radius * 1.9) : arrowMaxWidth(spec);
+    syncArrowMeasurement(byId("road-width"), spec.circular?.width ?? arrowRoadWidth(settings, spec),
+      Math.min(arrowMinWidth(spec), maxWidth), scale, maxWidth);
+    byId("road-arrows-field").hidden = !supportsRoadArrows(spec);
+    byId("road-arrows").value = roadArrowMode(spec, settings);
+    byId("overpass-rim-field").hidden = spec.roadStyle !== "overpass";
+    byId("overpass-rim").value = roundTenth(spec.overpassRim ?? 0);
+  }
+  const arrowHandles = [], activeHeadHandles = [];
+  for (const direction of headDirections) {
+    const input = byId(`arrow-${direction}`);
+    const index = template.arrowSpecs.findIndex(spec => spec.key === direction && spec.head);
+    input.disabled = index < 0 || template.hiddenArrows[index];
+    if (direction === "diagonal") input.closest("label").hidden = index < 0;
+    const spec = template.arrowSpecs[index];
+    syncArrowMeasurement(input, spec?.endAdjustments.head ?? 0, spec?.endAdjustments.headMin ?? -200,
+      spec ? arrowScale(arrowSettings(index)) : 1);
+    if (index >= 0 && !template.hiddenArrows[index]) {
+      const [x, y] = template.arrows[index][0];
+      const handles = index === selectedArrow && selectionCount() === 1 ? activeHeadHandles : arrowHandles;
+      handles.push(svgNode("circle", { cx: x, cy: y, r: 35, class: "arrow-handle", "data-arrow": direction }));
+    }
+  }
+  const selectedSpec = chosenArrow && template.arrowSpecs[selectedArrow];
+  if (selectedSpec?.head && !headDirections.includes(selectedSpec.key) && selectionCount() === 1) {
+    const [x, y] = arrowEnds(chosenArrow, selectedSpec).head;
+    activeHeadHandles.push(svgNode("circle", { cx: x, cy: y, r: 35, class: "arrow-handle", "data-arrow": selectedSpec.key }));
+  }
+  svg.setAttribute("aria-label", selected
+    ? `標識プレビュー。${itemLabel(selected)}を矢印キーで移動`
+    : "標識プレビュー。文字または路線番号を選択");
+  const itemTargets = new Map(layers.map(item => [item.id, itemTarget(item, elements[item.id])]));
+  const hitTargets = signLayerOrder(template, items).flatMap(id => {
+    if (itemTargets.has(id)) return [itemTargets.get(id)];
+    const index = arrowLayerIndex(id);
+    if (index === null || template.hiddenArrows[index]) return [];
+    const points = template.arrows[index];
+    const attrs = { fill: "transparent", class: "text-target", "data-arrow-item": index,
+      stroke: !joined && selectedArrows.has(index) ? "#8ee8ff" : "transparent", "stroke-width": 12 };
+    const drawing = template.arrowSpecs[index].arrowDrawing;
+    if (drawing) return [svgNode("path", { ...attrs, d: drawing.d })];
+    return [template.arrowSpecs[index].ringCenter
+      ? svgNode("path", { ...attrs, d: ringPath(points), "fill-rule": "evenodd" })
+      : svgNode("polygon", { ...attrs, points: points.map(point => point.join(",")).join(" ") })];
+  });
+  hitTargets.push(...arrowHandles, ...activeHeadHandles);
+  if (selectedSpec?.tail && selectionCount() === 1) {
+    const [x, y] = arrowEnds(chosenArrow, selectedSpec).tail;
+    hitTargets.push(svgNode("circle", { cx: x, cy: y, r: 35, class: "arrow-handle", "data-arrow-tail": selectedArrow }));
+  }
+  if (chosenArrow && selectionCount() === 1) {
+    const pivot = template.arrowPivots[selectedArrow];
+    hitTargets.push(svgNode("polygon", { points: [0, 1, 3, 2].map(i => pivot.corners[i].join(",")).join(" "), class: "scale-outline" }));
+  }
+  for (const id of selectedIds) if (elements[id]) hitTargets.push(boxRect(id === selected?.id && badgePartBox ? badgePartBox : elements[id].box, selectionCount() === 1 ? 0 : 19, {
     fill: "none", stroke: "#8ee8ff", "stroke-width": 2, "vector-effect": "non-scaling-stroke",
     "stroke-dasharray": "5 4", "pointer-events": "none", rx: 12,
-  });
-  const overlay = svgNode("g", { "clip-path": "url(#board-clip)", "aria-hidden": "true" }, [frame, ...hitTargets]);
-  svg.replaceChildren(defs, painted, overlay);
+  }));
+  if (selected && selectionCount() <= 1 && hasTextWidth(selected.kind)) {
+    const box = elements[selected.id].box;
+    for (const [side, x] of [["left", box.x1], ["right", box.x2]]) {
+      hitTargets.push(svgNode("rect", { x: x - 28, y: (box.y1 + box.y2) / 2 - 42,
+        width: 56, height: 84, rx: 8, class: "width-handle", "data-width-handle": side }));
+    }
+  }
+  if (selectionCount() === 1 && (chosenArrow || selected)) {
+    const corners = chosenArrow ? template.arrowPivots[selectedArrow].corners : boxAnchors(badgePartBox ?? elements[selected.id].box).slice(0, 4);
+    hitTargets.push(...scaleHandles(corners));
+    const ends = selected && elements[selected.id].endShape?.ends;
+    if (ends) {
+      hitTargets.push(...ends.map(([x, y], index) => svgNode("circle", {
+        cx: x, cy: y, r: 35, class: "arrow-handle", [`data-${selected.kind}-end`]: index,
+      })));
+    }
+  } else if (selectionCount() > 1 && !joined) {
+    const box = selectionBounds(template);
+    hitTargets.push(boxRect(box, 0, { class: "scale-outline" }), ...scaleHandles(boxAnchors(box).slice(0, 4)));
+  }
+  const overlay = svgNode("g", { "clip-path": "url(#board-clip)", "aria-hidden": "true" }, hitTargets);
+  if (placement?.linear) {
+    overlay.append(...placementVertices(template).map(([cx, cy]) =>
+      svgNode("circle", { cx, cy, r: 15, fill: template.blue, class: "placement-vertex" })));
+  }
+  if (drag?.placement?.guide) overlay.append(drag.placement.guide);
+  if (drag?.marquee && drag.box) {
+    overlay.append(boxRect(drag.box, 0, { class: "selection-marquee" }));
+  }
+  if (drag?.guides?.length) {
+    overlay.prepend(...drag.guides.map(guide => svgNode("line", { ...guide, class: "snap-guide" })));
+  }
+  const shown = joined ? drawSign(joined, items, elements, frame) : artwork;
+  svg.replaceChildren(shown.defs, shown.painted, overlay);
+  syncOptions(items, template);
+  renderLayers(items, template);
   byId("sign-code").textContent = template.code;
-  byId("dimensions").textContent = `${board.width.toLocaleString("ja-JP")} × ${template.height.toLocaleString("ja-JP")} mm`;
-  const invalid = Object.entries(blocks).filter(([, block]) => block.unsupported.length || (block.hasText && !onBoard(block.box, template.height)));
-  const missingLatin = !latinFont() && usesLatinFont(template, values);
+  byId("dimensions").textContent = `${template.width.toLocaleString("ja-JP")} × ${template.height.toLocaleString("ja-JP")} mm`;
+  const invalid = layers.filter(({ id }) => {
+    const { box, unsupported, visible } = elements[id];
+    return unsupported.length || (visible && !onBoard(box, template.height, template.width));
+  });
+  const missingLatin = !latinFont() && usesLatinFont(layers);
   controls.download.disabled = !font || missingLatin || invalid.length > 0;
   controls.arialLoader.hidden = !font;
-  byId("latin-font-name").textContent = arial ? "Arial Bold" : bundledLatin ? "Liberation Sans Bold" : "";
-  controls.reset.disabled = currentEntry().dx === 0 && currentEntry().dy === 0;
-  controls.selectionStatus.textContent = font ? warningsFor(state.selected, template, blocks, obstacles) : "";
+  byId("latin-font-name").textContent = arial || bundledLatin ? "Arial Bold" : "";
+  controls.reset.disabled = !selected || (!selected.dx && !selected.dy);
+  const transforms = state.arrowTransforms[layoutKey(state.id, state.junction)] ?? {};
+  controls.resetLayout.disabled = !items.some(({ dx, dy }) => dx || dy) && !Object.values(lengths).some(value => Number.isFinite(value) && value !== 0)
+    && !Object.entries(transforms).some(([index, entry]) => {
+      const spec = template.arrowSpecs[index];
+      if (spec?.label && entry.hidden) return false;
+      return entry.dx || entry.dy || entry.tail || rotationAngle(entry.angle) || entry.hidden || Number.isFinite(entry.overpassRim) ||
+        arrowSize(entry.size) !== 100 || arrowRoadWidth(entry, spec) !== arrowDefaultWidth(spec) || roadArrowMode(spec, entry) !== "none";
+    });
+  const visibleElements = Object.fromEntries(layers.map(item => [item.id, elements[item.id]]));
+  controls.selectionStatus.textContent = selected && font && selectionCount() <= 1 ? warningsFor(selected.id, template, visibleElements, frame) : "";
   if (!font || missingLatin) {
     controls.fontStatus.textContent = fontsLoading
       ? "書体を読み込んでいます。"
       : `${!font ? "日本語" : "英数字"}の書体を読み込めませんでした。ページを再読み込みしてください。`;
   } else {
     controls.fontStatus.textContent = invalid.length
-      ? `${invalid.map(([key]) => directions[key].label).join("・")}の文字を調整すると、SVGを保存できます。`
+      ? `${invalid.map(itemLabel).join("、")}を調整すると、SVGを保存できます。`
       : "";
   }
 }
 
 function refresh() {
   render();
+  if (drag) return;
   persist();
+  recordHistory();
 }
 
-controls.template.addEventListener("change", () => {
-  state.id = controls.template.value;
-  syncFields();
+byId("layers").addEventListener("click", event => {
+  const target = event.target.closest("button");
+  if (!target) return;
+  const id = target.dataset.layer ?? target.dataset.visibility;
+  const visibility = Boolean(target.dataset.visibility);
+  if (drawingRoad) { editDraftLayer(id, visibility); return; }
+  const index = arrowLayerIndex(id);
+  if (Number.isInteger(index)) {
+    const template = currentTemplate();
+    if (!template.arrows[index] || template.deletedArrows[index]) return;
+    const hidden = template.hiddenArrows[index];
+    if (visibility && !hidden) {
+      selectedArrows.delete(index);
+      selectedArrow = [...selectedArrows].at(-1) ?? null;
+      syncInspector();
+      updateArrow(index, { layerHidden: true });
+    } else {
+      if (hidden) arrowSettings(index).layerHidden = false;
+      if (visibility) refresh();
+      else selectArrow(index, event.shiftKey || multiSelectMode);
+    }
+    return;
+  }
+  const item = currentItems().find(entry => entry.id === id);
+  if (!item) return;
+  if (target.dataset.visibility) {
+    item.hidden = !item.hidden;
+    if (item.hidden) selectedIds.delete(id);
+    if (item.hidden && state.selected === id) state.selected = [...selectedIds].at(-1) ?? "";
+    syncInspector();
+    refresh();
+  } else {
+    if (item.hidden) item.hidden = false;
+    selectItem(id, event.shiftKey || multiSelectMode);
+  }
+});
+for (const [id, step] of [["layer-up", 1], ["layer-down", -1]]) {
+  byId(id).addEventListener("click", () => {
+    if (drawingRoad) { moveDraftLayer(step); return; }
+    if (selectionCount() > 1) return;
+    const items = currentItems();
+    const order = signLayerOrder(currentTemplate(), items);
+    const index = order.indexOf(activeLayer());
+    const next = index + step;
+    if (index < 0 || next < 0 || next >= order.length) return;
+    [order[index], order[next]] = [order[next], order[index]];
+    state.layerOrders[layoutKey(state.id, state.junction)] = order;
+    const position = new Map(order.map((key, i) => [key, i]));
+    items.sort((a, b) => position.get(a.id) - position.get(b.id));
+    history.group = null;
+    refresh();
+  });
+}
+byId("reset-all").addEventListener("click", () => {
+  resetBackup = structuredClone(state);
+  state.layouts = {};
+  state.addedArrows = {};
+  state.layerOrders = {};
+  state.arrowLengths = {};
+  state.arrowTransforms = {};
+  state.boardSizes = {};
+  state.frame = "line";
+  state.boardBlue = defaultBoardBlue;
+  state.selected = "";
+  selectedArrow = null;
+  clearSelection();
+  endDrag();
+  byId("undo-reset").hidden = false;
+  syncBoard();
   refresh();
 });
+byId("undo-reset").addEventListener("click", () => {
+  if (!resetBackup) return;
+  for (const key of Object.keys(state)) delete state[key];
+  Object.assign(state, resetBackup);
+  selectedArrow = null;
+  clearSelection();
+  if (state.selected) selectedIds.add(state.selected);
+  resetBackup = null;
+  byId("undo-reset").hidden = true;
+  endDrag();
+  syncBoard();
+  refresh();
+});
+
+for (const key of ["template", "junction"]) {
+  controls[key].addEventListener("change", () => {
+    state[key === "template" ? "id" : "junction"] = controls[key].value;
+    state.selected = "";
+    selectedArrow = null;
+    clearSelection();
+    endDrag();
+    syncBoard();
+    refresh();
+  });
+}
 controls.frame.addEventListener("change", () => {
   state.frame = controls.frame.value;
   refresh();
 });
-for (const key of ["place", "roman"]) {
-  controls[key].addEventListener("input", () => {
-    currentEntry()[key] = controls[key].value;
+controls.boardBlue.addEventListener("change", () => {
+  if (!Object.hasOwn(boardBlues, controls.boardBlue.value)) return;
+  state.boardBlue = controls.boardBlue.value;
+  refresh();
+});
+for (const [key, input] of [["width", controls.boardWidth], ["height", controls.boardHeight]]) {
+  input.addEventListener("change", () => {
+    if (!Number.isFinite(input.valueAsNumber)) { syncBoard(); return; }
+    const min = key === "width" ? board.width : templates[state.id].height;
+    const size = state.boardSizes[layoutKey(state.id, state.junction)] ??= {};
+    size[key] = boardExtent(input.valueAsNumber, min);
+    syncBoard();
     refresh();
   });
 }
-controls.route.addEventListener("change", () => {
-  const entry = currentEntry();
-  entry.route = controls.route.value;
-  entry.number = normalizeNumber(entry.number, entry.route);
-  syncFields();
+controls.selection.addEventListener("change", () => {
+  const value = controls.selection.value;
+  if (value.startsWith("arrow-")) selectArrow(Number(value.slice(6)));
+  else selectItem(value);
+});
+function setArrowLength(direction, value) {
+  const specs = activeArrowLayout().arrowSpecs;
+  const index = specs.findIndex(spec => spec.key === direction);
+  const spec = specs[index];
+  if (!spec?.head) return;
+  const key = layoutKey(state.id, state.junction);
+  const lengths = state.arrowLengths[key] ??= {};
+  lengths[direction] = arrowEndAdjustments(spec, value, arrowSettings(index).tail).head;
+  refresh();
+}
+function updateArrow(index, changes) {
+  const key = layoutKey(state.id, state.junction);
+  if (Number.isFinite(changes.tail)) {
+    const spec = activeArrowLayout().arrowSpecs[index];
+    changes.tail = arrowEndAdjustments(spec, state.arrowLengths[key]?.[spec.key], changes.tail, "tail").tail;
+  }
+  const entries = state.arrowTransforms[key] ??= {};
+  const entry = entries[index] ??= {};
+  Object.assign(entry, changes);
+  refresh();
+}
+function rotateArrow(index, value) {
+  const spec = activeArrowLayout().arrowSpecs[index];
+  const angle = rotationAngle(value);
+  if (angle !== rotationAngle(arrowRotation(spec, arrowSettings(index)))) updateArrow(index, { angle: angle - (spec.baseAngle ?? 0) });
+  else byId("arrow-angle").value = angle;
+}
+byId("arrow-angle").addEventListener("change", event => {
+  const angle = event.target.valueAsNumber;
+  if (Number.isInteger(selectedArrow) && Number.isFinite(angle)) rotateArrow(selectedArrow, angle);
+});
+byId("arrow-size").addEventListener("change", event => {
+  if (!Number.isInteger(selectedArrow)) return;
+  const input = event.target;
+  if (Number.isFinite(input.valueAsNumber)) updateArrow(selectedArrow, { size: arrowSize(input.valueAsNumber) });
+  else input.value = roundTenth(arrowSize(arrowSettings(selectedArrow).size));
+});
+byId("arrow-head").addEventListener("change", event => {
+  if (!Number.isInteger(selectedArrow) || !Number.isFinite(event.target.valueAsNumber)) return;
+  setArrowLength(activeArrowLayout().arrowSpecs[selectedArrow].key, event.target.valueAsNumber / arrowScale(arrowSettings(selectedArrow)));
+});
+for (const [id, key] of [["arrow-x", "dx"], ["arrow-y", "dy"], ["arrow-tail", "tail"]]) {
+  const input = byId(id);
+  input.addEventListener("change", () => {
+    if (!Number.isInteger(selectedArrow) || !Number.isFinite(input.valueAsNumber)) return;
+    const scale = key === "tail" ? arrowScale(arrowSettings(selectedArrow)) : 1;
+    updateArrow(selectedArrow, { [key]: input.valueAsNumber / scale });
+  });
+}
+byId("road-width").addEventListener("change", event => {
+  if (!Number.isInteger(selectedArrow)) return;
+  const input = event.target;
+  const settings = arrowSettings(selectedArrow);
+  const spec = activeArrowLayout().arrowSpecs[selectedArrow];
+  if (!(spec.line || spec.ringCenter)) return;
+  const scale = arrowScale(settings);
+  if (Number.isFinite(input.valueAsNumber)) {
+    updateArrow(selectedArrow, { roadWidth: arrowRoadWidth({ roadWidth: input.valueAsNumber / scale }, spec) });
+  } else render();
+});
+byId("road-arrows").addEventListener("change", event => {
+  if (!Number.isInteger(selectedArrow)) return;
+  const spec = activeArrowLayout().arrowSpecs[selectedArrow];
+  if (!supportsRoadArrows(spec)) return;
+  history.group = null;
+  updateArrow(selectedArrow, { roadArrows: roadArrowMode(spec, { roadArrows: event.target.value }) });
+});
+byId("overpass-rim").addEventListener("change", event => {
+  const spec = activeArrowLayout().arrowSpecs[selectedArrow];
+  const value = event.target.valueAsNumber;
+  if (spec?.roadStyle === "overpass" && Number.isFinite(value)) {
+    updateArrow(selectedArrow, { overpassRim: Math.max(0, value) / arrowScale(arrowSettings(selectedArrow)) });
+  }
+});
+
+byId("roadname-tips").addEventListener("change", event => {
+  const item = selectedItem();
+  if (item?.kind !== "roadname") return;
+  const tips = event.target.value;
+  if (tips === "left" || tips === "right") item.roadTips = tips;
+  else delete item.roadTips;
+  syncRoadNameMargin(item);
   refresh();
 });
+byId("roadname-margin").addEventListener("change", event => {
+  const item = selectedItem();
+  const value = event.target.valueAsNumber;
+  if (item?.kind !== "roadname" || !item.roadTips) return;
+  if (Number.isFinite(value)) {
+    history.group = null;
+    const margin = Math.max(0, value) / figureSizeScale(item);
+    if (margin === defaultRoadFlatMargin) delete item.roadFlatMargin;
+    else item.roadFlatMargin = margin;
+    refresh();
+  }
+  syncRoadNameMargin(item);
+});
+for (const { id, key, min, initial } of bridgeFields) {
+  byId(id).addEventListener("change", event => {
+    const item = selectedItem();
+    const value = event.target.valueAsNumber;
+    if (item?.kind !== "bridge" || event.target.disabled) return;
+    if (Number.isFinite(value)) {
+      history.group = null;
+      const dimension = Math.max(min, value / figureSizeScale(item));
+      if (dimension === initial) delete item[key];
+      else item[key] = dimension;
+      refresh();
+    } else syncBridgeDimensions(item);
+  });
+}
+byId("bridge-road").addEventListener("change", event => {
+  const item = selectedItem();
+  if (item?.kind !== "bridge") return;
+  const sources = bridgeSources(currentTemplate());
+  const source = sources.find(entry => entry.key === event.target.value);
+  const span = linkedBridgeSpan(item, sources);
+  if (span !== undefined) item.bridgeLength = bridgeBaseLength(item, span);
+  if (source) item.bridgeRoad = { layout: layoutKey(state.id, state.junction), key: source.key };
+  else delete item.bridgeRoad;
+  history.group = null;
+  refresh();
+});
+byId("arrow-reset").addEventListener("click", () => {
+  if (!Number.isInteger(selectedArrow)) return;
+  const key = layoutKey(state.id, state.junction);
+  const direction = currentTemplate().arrowSpecs[selectedArrow].key;
+  delete state.arrowTransforms[key]?.[selectedArrow];
+  if (state.arrowLengths[key]) delete state.arrowLengths[key][direction];
+  refresh();
+});
+for (const direction of headDirections) {
+  const input = byId(`arrow-${direction}`);
+  input.addEventListener("input", () => {
+    if (!Number.isFinite(input.valueAsNumber)) return;
+    const index = activeArrowLayout().arrowSpecs.findIndex(spec => spec.key === direction && spec.head);
+    if (index >= 0) setArrowLength(direction, input.valueAsNumber / arrowScale(arrowSettings(index)));
+  });
+}
+
+function addItem(kind, [x, y], end) {
+  const items = currentItems();
+  const item = newItem(kind, items, Math.round(x), Math.round(y));
+  if (end) {
+    const [dx, dy] = [end[0] - x, end[1] - y];
+    item.bridgeLength = Math.hypot(dx, dy);
+    item.roadAngle = rotationAngle(vectorAngle([dx, dy]));
+    item.x = Math.round(x + dx / 2);
+    item.y = Math.round(y + dy / 2);
+    item.dx = x + dx / 2 - item.x;
+    item.dy = y + dy / 2 - item.y;
+  } else {
+    const [cx, cy] = boxCenter(geometryFor(item, font, latinFont() ?? font).box);
+    item.x += Math.round(x - cx);
+    item.y += Math.round(y - cy);
+  }
+  items.push(item);
+  selectItem(item.id);
+}
+
+function appendRoad(road, index = currentTemplate().arrows.length) {
+  const key = layoutKey(state.id, state.junction);
+  (state.addedArrows[key] ??= []).push(road);
+  selectArrow(index);
+  svg.focus({ preventScroll: true });
+}
+
+function setPlacement(next) {
+  if (placement === next) return;
+  if (drag?.placement) endDrag();
+  placement?.button.setAttribute("aria-pressed", "false");
+  placement = next;
+  placement?.button.setAttribute("aria-pressed", "true");
+  controls.stage.classList.toggle("drawing-road", Boolean(placement) || Boolean(drawingRoad));
+  controls.stage.classList.toggle("placing-figure", Boolean(placement));
+  byId("placement-hint").textContent = !placement ? "" : placement.linear
+    ? "頂点に吸い付きます。Ctrlで解除、Shiftで15°刻み、Escで終了。"
+    : "板面で図形の中心をクリックします。Escで終了。";
+  render();
+}
+
+for (const [id, kind, linear] of [
+  ["add-text", "text"], ["add-label", "label"], ["add-textbox", "textbox"],
+  ["add-route", "route"], ["add-roadname", "roadname"], ["add-expressway", "expressway"],
+  ["add-noentry", "noentry"], ["add-bridge", "bridge", true], ["add-roundabout", "ring"],
+  ["add-arrow", "arrow", true], ["add-road", "line", true], ["add-striped-road", "striped", true], ["add-overpass", "overpass", true],
+]) {
+  const button = byId(id);
+  button.setAttribute("aria-pressed", "false");
+  button.addEventListener("click", () => {
+    setDrawingRoad(false);
+    roadJoin = null;
+    setPlacement(placement?.button === button ? null : { button, kind, linear });
+    svg.focus({ preventScroll: true });
+  });
+}
+
+function setDrawingRoad(active) {
+  if (Boolean(drawingRoad) === active) return;
+  if (active) {
+    setPlacement(null);
+    endDrag();
+    const { width, height } = currentTemplate();
+    const key = layoutKey(state.id, "blank");
+    const blank = state.boardSizes[key];
+    const visited = state.layouts[key] || state.addedArrows[key];
+    drawingRoad = {
+      width: boardExtent(blank?.width ?? (visited ? board.width : width), board.width),
+      height: boardExtent(blank?.height ?? (visited ? templates[state.id].height : height), templates[state.id].height),
+      strokes: [], selected: "", nextStroke: 1, undo: [], redo: [],
+    };
+  } else {
+    if (drag?.sketch) endDrag();
+    drawingRoad = null;
+  }
+  byId("draw-road").setAttribute("aria-pressed", String(active));
+  byId("draw-draft-controls").hidden = !active;
+  controls.template.disabled = active;
+  document.querySelector(".workspace").classList.toggle("drawing-draft", active);
+  controls.stage.classList.toggle("drawing-road", active);
+  render();
+  updateHistoryButtons();
+  svg.focus({ preventScroll: true });
+}
+
+function draftLayerSnapshot() {
+  return { strokes: [...drawingRoad.strokes], selected: drawingRoad.selected };
+}
+
+function recordDraftLayerChange() {
+  drawingRoad.undo.push(draftLayerSnapshot());
+  drawingRoad.redo.length = 0;
+}
+
+function editDraftLayer(id, visibility) {
+  const index = drawingRoad.strokes.findIndex(stroke => stroke.id === id);
+  if (index < 0 || drag) return;
+  if (visibility) {
+    recordDraftLayerChange();
+    const stroke = drawingRoad.strokes[index];
+    drawingRoad.strokes[index] = { ...stroke, hidden: !stroke.hidden };
+  } else drawingRoad.selected = id;
+  renderRoadDraft();
+}
+
+function moveDraftLayer(step) {
+  const { strokes, selected } = drawingRoad;
+  const index = strokes.findIndex(stroke => stroke.id === selected);
+  const next = index + step;
+  if (drag || index < 0 || next < 0 || next >= strokes.length) return;
+  recordDraftLayerChange();
+  [strokes[index], strokes[next]] = [strokes[next], strokes[index]];
+  renderRoadDraft();
+}
+
+function renderRoadDraft() {
+  const { width, height, strokes, selected } = drawingRoad;
+  const panel = { width, height };
+  const defs = svgNode("defs", {}, [svgNode("clipPath", { id: "draft-clip" }, [svgNode("rect", panel)])]);
+  const overlay = svgNode("g", { "clip-path": "url(#draft-clip)" }, strokes.filter(stroke => !stroke.hidden).map(({ id, points }) => svgNode("polyline", {
+    class: "road-sketch", "aria-current": id === selected ? "true" : "false", points: points.map(point => point.join(",")).join(" "),
+  })));
+  if (drag?.sketch) overlay.append(drag.sketch.preview);
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.setAttribute("width", width);
+  svg.setAttribute("height", height);
+  svg.setAttribute("aria-label", "自由描画の下書き");
+  svg.style.aspectRatio = `${width} / ${height}`;
+  svg.replaceChildren(defs, svgNode("rect", { ...panel, fill: currentBlue() }), overlay);
+  byId("sign-code").textContent = "自由描画・下書き";
+  byId("dimensions").textContent = `${width.toLocaleString("ja-JP")} × ${height.toLocaleString("ja-JP")} mm`;
+  controls.download.disabled = true;
+  controls.arialLoader.hidden = true;
+  byId("confirm-road-draft").disabled = !strokes.length || Boolean(drag?.sketch);
+  renderLayerRows(strokes.map(({ id, hidden, number }) => ({ id, hidden, label: `下書き線 ${number}`, selected: id === selected })), selected);
+  updateHistoryButtons();
+}
+
+function confirmRoadDraft() {
+  if (!drawingRoad || drag) return;
+  const { width, height, strokes } = drawingRoad;
+  const roads = recognizeRoadNetwork(strokes, { width, height });
+  if (!roads.length) return;
+  setDrawingRoad(false);
+  state.junction = "blank";
+  const key = layoutKey(state.id, state.junction);
+  if (width !== board.width || height !== templates[state.id].height) state.boardSizes[key] = { width, height };
+  const added = state.addedArrows[key] ??= [];
+  let selected = null;
+  for (const { hidden, ...road } of roads) {
+    const index = added.push(road) - 1;
+    if (hidden) (state.arrowTransforms[key] ??= {})[index] = { layerHidden: true };
+    else selected = index;
+  }
+  history.group = null;
+  syncBoard();
+  if (selected === null) selectItem("");
+  else selectArrow(selected);
+}
+
+byId("draw-road").addEventListener("click", () => setDrawingRoad(!drawingRoad));
+byId("confirm-road-draft").addEventListener("click", confirmRoadDraft);
+byId("cancel-road-draft").addEventListener("click", () => setDrawingRoad(false));
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape") return;
+  if (drawingRoad) setDrawingRoad(false);
+  else if (placement) setPlacement(null);
+  else if (roadJoin) { roadJoin = null; render(); }
+});
+
+function selectedStraightRoads(template) {
+  if (selectedArrows.size !== 2 || selectedIds.size) return [];
+  const indices = [...selectedArrows];
+  return indices.every(index => {
+    const spec = template.arrowSpecs[index];
+    return spec?.road && spec.line?.length === 2 && !spec.roadStyle && !template.hiddenArrows[index];
+  }) ? indices : [];
+}
+
+function roadJoinPlan(template, indices) {
+  const roads = indices.map(index => {
+    const spec = template.arrowSpecs[index], settings = arrowSettings(index);
+    const { head, tail } = arrowEnds(template.arrows[index], spec);
+    const mode = roadArrowMode(spec, settings);
+    return { points: [tail, head], width: arrowRoadWidth(settings, spec) * arrowScale(settings),
+      arrows: [mode === "start" || mode === "both", mode === "end" || mode === "both"] };
+  });
+  const geometry = straightRoadJoin(roads, template.width, template.height);
+  if (!geometry) return null;
+  const ends = geometry.ends.map(index => ({ width: roads[index >> 1].width, arrow: roads[index >> 1].arrows[index % 2] }));
+  return { ...geometry, ends };
+}
+
+function roadJoinFigures(plan, radius) {
+  const [start, end] = plan.ends;
+  const points = joinedRoadParts(plan, radius);
+  if (points.length === 1) {
+    const arrows = start.arrow && end.arrow ? "both" : start.arrow ? "start" : end.arrow ? "end" : "none";
+    return [{ road: { kind: "corner", points: points[0], width: start.width, endWidth: end.width }, arrows }];
+  }
+  return points.map((line, index) => {
+    const curved = line.length === 3;
+    if (curved) return { road: { kind: "sketch", points: line, curved, arc: true, width: Math.min(start.width, end.width) }, arrows: "none" };
+    const first = index === 0;
+    const { width, arrow } = first ? start : end;
+    return { road: { kind: "sketch", points: line, curved, width }, arrows: arrow ? (first ? "start" : "end") : "none" };
+  });
+}
+
+function syncRoadJoin(template, indices) {
+  const button = byId("join-roads"), mode = byId("join-road-mode"), slider = byId("join-radius");
+  const key = `${state.id}/${state.junction}:${indices.join(",")}`;
+  if (roadJoin?.key !== key) roadJoin = null;
+  button.hidden = !indices.length;
+  button.setAttribute("aria-expanded", String(Boolean(roadJoin)));
+  byId("join-road-options").hidden = !roadJoin;
+  if (!roadJoin) return null;
+  const plan = roadJoinPlan(template, indices);
+  const canRound = Boolean(plan?.rays && plan.minRadius <= plan.maxRadius);
+  mode.options[1].disabled = !canRound;
+  if (!canRound) mode.value = "sharp";
+  const rounded = mode.value === "round";
+  byId("join-radius-field").hidden = !rounded;
+  if (rounded) {
+    slider.min = plan.minRadius;
+    slider.max = plan.maxRadius;
+    slider.value = Math.max(plan.minRadius, Math.min(plan.maxRadius, roadJoin.radius ?? 200));
+    byId("join-radius-value").value = `${slider.value} mm`;
+  }
+  byId("join-road-status").textContent = !plan ? "板面内で接続できる端が見つかりません。"
+    : plan.rays && !canRound ? "円弧を入れるには、交点から端までの長さが必要です。" : "";
+  byId("apply-road-join").disabled = !plan;
+  return plan && roadJoinFigures(plan, rounded ? slider.valueAsNumber : 0);
+}
+
+function previewRoadJoin(template) {
+  const indices = selectedStraightRoads(template);
+  const figures = syncRoadJoin(template, indices);
+  if (!figures) return null;
+  const hiddenArrows = template.hiddenArrows.map((hidden, index) => hidden || indices.includes(index));
+  const arrows = [...template.arrows], arrowSpecs = [...template.arrowSpecs];
+  for (const { road, arrows: roadArrows } of figures) {
+    const key = `preview-join-${arrows.length}`;
+    const { points, ...spec } = road.kind === "corner" ? cornerRoadPart(key, road.points, road.width, road.endWidth)
+      : road.arc ? arcRoadPart(key, road.points, road.width) : roadPart(key, road.points, road.width, road.width);
+    const arrowDrawing = spec.circular ? arcRoadOutline(spec.circular, roadArrows)
+      : roadArrows === "none" ? null : roadArrowOutline(points, roadArrows, false);
+    arrows.push(points);
+    arrowSpecs.push({ ...spec, roadArrows, arrowDrawing });
+  }
+  return { ...template, arrows, arrowSpecs, hiddenArrows };
+}
+
+byId("join-roads").addEventListener("click", () => {
+  const indices = selectedStraightRoads(currentTemplate());
+  if (!indices.length) return;
+  roadJoin = { key: `${state.id}/${state.junction}:${indices.join(",")}` };
+  byId("join-road-mode").value = "sharp";
+  render();
+  byId("join-road-mode").focus();
+});
+byId("join-road-mode").addEventListener("change", render);
+byId("join-radius").addEventListener("input", event => {
+  if (roadJoin) roadJoin.radius = event.target.valueAsNumber;
+  render();
+});
+byId("cancel-road-join").addEventListener("click", () => {
+  roadJoin = null;
+  render();
+  byId("join-roads").focus();
+});
+byId("apply-road-join").addEventListener("click", () => {
+  const template = currentTemplate();
+  const indices = selectedStraightRoads(template);
+  const figures = syncRoadJoin(template, indices);
+  if (!figures) return;
+  const key = layoutKey(state.id, state.junction);
+  const added = state.addedArrows[key] ??= [];
+  const firstIndex = template.arrows.length;
+  for (const index of indices) hideArrow(index);
+  figures.forEach(({ road, arrows }, i) => {
+    added.push(road);
+    if (arrows !== "none") (state.arrowTransforms[key] ??= {})[firstIndex + i] = { roadArrows: arrows };
+  });
+  roadJoin = null;
+  history.group = null;
+  selectArrow(firstIndex + (figures.length === 3 ? 1 : 0));
+  svg.focus({ preventScroll: true });
+});
+
+function hideArrow(index) {
+  const key = layoutKey(state.id, state.junction);
+  const entries = state.arrowTransforms[key] ??= {};
+  const spec = activeArrowLayout().arrowSpecs[index];
+  const linked = currentItems().filter(item => item.bridgeRoad?.layout === key && item.bridgeRoad.key === spec.key);
+  if (linked.length) {
+    const sources = bridgeSources(currentTemplate());
+    for (const item of linked) {
+      const span = linkedBridgeSpan(item, sources);
+      if (span !== undefined) item.bridgeLength = bridgeBaseLength(item, span);
+    }
+  }
+  if (spec.label) {
+    delete state.arrowLengths[key]?.[spec.key];
+    entries[index] = { hidden: true };
+  } else (entries[index] ??= {}).hidden = true;
+}
+function deleteSelection() {
+  const items = currentItems();
+  if (selectionCount() > 1) {
+    for (let i = items.length - 1; i >= 0; i--) if (selectedIds.has(items[i].id)) items.splice(i, 1);
+    for (const index of selectedArrows) hideArrow(index);
+    clearSelection();
+    state.selected = "";
+    selectedArrow = null;
+    syncInspector();
+    refresh();
+    return;
+  }
+  const index = items.findIndex(item => item.id === state.selected);
+  if (index >= 0) {
+    items.splice(index, 1);
+    selectItem("");
+  } else if (Number.isInteger(selectedArrow)) {
+    const arrow = selectedArrow;
+    selectedArrow = null;
+    selectedArrows.delete(arrow);
+    hideArrow(arrow);
+    syncInspector();
+    refresh();
+  }
+}
+byId("remove").addEventListener("click", () => {
+  deleteSelection();
+  controls.selection.focus();
+});
+byId("remove-selected").addEventListener("click", deleteSelection);
+byId("remove-arrow").addEventListener("click", deleteSelection);
+
+function copySelection(cut) {
+  const key = layoutKey(state.id, state.junction);
+  const preset = templateFor(state.id, state.junction);
+  const template = currentTemplate();
+  const sources = bridgeSources(template);
+  const items = currentItems().filter(item => selectedIds.has(item.id) && !item.hidden).map(item => {
+    const span = linkedBridgeSpan(item, sources);
+    return span === undefined ? item : { ...item, bridgeLength: bridgeBaseLength(item, span) };
+  });
+  const indices = [...selectedArrows].filter(index => !template.hiddenArrows[index]).sort((a, b) => a - b);
+  const arrows = indices.map(index => ({
+    road: index < preset.arrows.length ? { kind: "preset", source: { template: state.id, junction: state.junction, index } }
+      : state.addedArrows[key][index - preset.arrows.length],
+    settings: arrowSettings(index),
+    sourceKey: template.arrowSpecs[index].key,
+    length: state.arrowLengths[key]?.[template.arrowSpecs[index].key],
+  }));
+  const boxes = [...items.map(item => elements[item.id].box), ...indices.map(index => arrowFigureBounds(template, index))];
+  if (!boxes.length) return;
+  const bounds = pointBounds(boxes.flatMap(({ x1, y1, x2, y2 }) => [[x1, y1], [x2, y2]]));
+  clipboard = { ...structuredClone({ items, arrows, bounds }), nextOffset: cut ? 0 : 55 };
+  if (cut) {
+    history.group = null;
+    deleteSelection();
+  }
+  byId("clipboard-status").textContent = `${boxes.length}項目を${cut ? "切り取り" : "コピー"}ました。`;
+}
+
+function pasteSelection() {
+  const template = currentTemplate();
+  const key = layoutKey(state.id, state.junction);
+  const { items, arrows, bounds, nextOffset } = clipboard;
+  const offset = (min, max, extent) => {
+    const low = -min, high = extent - max;
+    return low <= high ? Math.max(low, Math.min(high, nextOffset)) : (low + high) / 2;
+  };
+  const x = offset(bounds.x1, bounds.x2, template.width), y = offset(bounds.y1, bounds.y2, template.height);
+  const destination = currentItems();
+  clearSelection();
+  const pastedArrows = new Map();
+  if (arrows.length) {
+    const added = state.addedArrows[key] ??= [];
+    const transforms = state.arrowTransforms[key] ??= {};
+    arrows.forEach(({ road, settings, length, sourceKey }, i) => {
+      const index = template.arrows.length + i;
+      const spec = customArrow(added.length, road);
+      added.push(road);
+      transforms[index] = { ...settings, dx: (settings.dx ?? 0) + x, dy: (settings.dy ?? 0) + y, hidden: false };
+      if (Number.isFinite(length)) (state.arrowLengths[key] ??= {})[spec.key] = length;
+      selectedArrows.add(index);
+      pastedArrows.set(sourceKey, spec.key);
+    });
+  }
+  for (const item of items) {
+    const { id } = newItem(item.kind, destination, item.x, item.y);
+    const copy = { ...structuredClone(item), id, dx: item.dx + x, dy: item.dy + y };
+    if (copy.bridgeRoad) {
+      const road = pastedArrows.get(copy.bridgeRoad.key);
+      if (road) copy.bridgeRoad = { layout: key, key: road };
+      else if (copy.bridgeRoad.layout !== key) delete copy.bridgeRoad;
+    }
+    destination.push(copy);
+    selectedIds.add(id);
+  }
+  clipboard.nextOffset += 55;
+  state.selected = [...selectedIds].at(-1) ?? "";
+  selectedArrow = [...selectedArrows].at(-1) ?? null;
+  history.group = null;
+  syncInspector();
+  refresh();
+  svg.focus({ preventScroll: true });
+  byId("clipboard-status").textContent = `${items.length + arrows.length}項目を貼り付けました。`;
+}
+
+document.addEventListener("keydown", event => {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.isComposing || drag || drawingRoad) return;
+  const key = event.key.toLowerCase();
+  if (!["c", "x", "v"].includes(key)) return;
+  const target = event.target;
+  if (target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName)) return;
+  if (key === "v" ? !clipboard : !selectionCount() || window.getSelection()?.isCollapsed === false) return;
+  event.preventDefault();
+  if (event.repeat) return;
+  if (key === "v") pasteSelection();
+  else copySelection(key === "x");
+});
+
+document.addEventListener("keydown", event => {
+  if (event.key !== "Delete" || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || drawingRoad) return;
+  const target = event.target;
+  if (target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName)) return;
+  if (!selectionCount() && !selectedItem() && !Number.isInteger(selectedArrow)) return;
+  event.preventDefault();
+  deleteSelection();
+});
+
+for (const [field, property] of [["place", "place"], ["roman", "roman"], ["singleText", "place"], ["distance", "roman"], ["badgeName", "place"], ["badgeCode", "roman"], ["badgeSubtitle", "subtitle"]]) {
+  controls[field].addEventListener("input", () => {
+    const item = selectedItem();
+    if (!item) return;
+    item[property] = controls[field].value;
+    refresh();
+  });
+}
+
+for (const { input, key } of textBoxFields) {
+  input.addEventListener("change", () => {
+    const item = selectedItem();
+    const editor = textBoxEditor(item);
+    if (!editor) return;
+    const value = input.valueAsNumber;
+    if (Number.isFinite(value) && value >= Number(input.min)) {
+      textBoxEditor(item, true).style[key] = value / editor.scale;
+      history.group = null;
+      refresh();
+    } else syncTextBoxStyle(editor);
+  });
+}
+
+textBoxFillMode.addEventListener("change", () => {
+  if (!["board", "custom", "transparent"].includes(textBoxFillMode.value)) return;
+  const editor = textBoxEditor(selectedItem(), true);
+  if (!editor) return;
+  editor.style.boxFillMode = textBoxFillMode.value;
+  if (editor.style.boxFillMode === "custom") editor.style.boxFillColor ??= editor.background;
+  history.group = null;
+  refresh();
+});
+
+for (const { input, key } of textBoxColors) {
+  const update = () => {
+    const item = selectedItem();
+    const editor = textBoxEditor(item);
+    if (!editor || input.disabled || input.value === editor.style[key]) return;
+    textBoxEditor(item, true).style[key] = input.value;
+    refresh();
+  };
+  input.addEventListener("input", update);
+  input.addEventListener("change", () => {
+    history.group = null;
+    history.lastGroup = null;
+    update();
+  });
+}
+
+byId("expressway-part").addEventListener("change", event => {
+  const item = selectedItem();
+  if (item?.kind !== "expressway") return;
+  const key = event.target.value;
+  selectedBadgePart = Object.hasOwn(expresswayPanel.parts, key) ? key : "";
+  syncInspector();
+  render();
+});
+
+for (const [id, key] of badgeDimensions) {
+  byId(id).addEventListener("change", event => {
+    const item = selectedItem();
+    const value = event.target.valueAsNumber;
+    if (item?.kind !== "expressway") return;
+    if (value >= 1 && Number.isFinite(value)) {
+      item[key] = value / figureSizeScale(item);
+      history.group = null;
+      refresh();
+    } else syncExpressway(item, elements[item.id]);
+  });
+}
+
+for (const axis of ["x", "y"]) {
+  byId(`expressway-${axis}`).addEventListener("change", event => {
+    const item = selectedItem();
+    const value = event.target.valueAsNumber;
+    if (item?.kind !== "expressway" || !selectedBadgePart) return;
+    if (!Number.isFinite(value)) { syncExpressway(item, elements[item.id]); return; }
+    const part = badgePartStyle(item, selectedBadgePart), profile = expresswayPanel.parts[selectedBadgePart];
+    const delta = value - (part[axis] ?? profile[axis]) * figureSizeScale(item);
+    history.group = null;
+    nudgeBadgePart(item, selectedBadgePart, axis === "x" ? delta : 0, axis === "y" ? delta : 0);
+  });
+}
+
+byId("expressway-size").addEventListener("change", event => {
+  const item = selectedItem();
+  const size = event.target.valueAsNumber;
+  if (item?.kind !== "expressway" || !selectedBadgePart) return;
+  if (size >= 5 && Number.isFinite(size)) {
+    badgePartStyle(item, selectedBadgePart, true).size = size;
+    history.group = null;
+    nudgeBadgePart(item, selectedBadgePart, 0, 0, true);
+  } else syncExpressway(item, elements[item.id]);
+});
+
+controls.route.addEventListener("change", () => {
+  const item = selectedItem();
+  if (item?.kind !== "route") return;
+  item.route = controls.route.value;
+  item.number = normalizeNumber(item.number, item.route);
+  if (item.autoSize) item.size = item.number.length === 1 ? 120 : 100;
+  controls.number.value = item.number;
+  syncItemSize(item);
+  refresh();
+});
+
+function updateNumber() {
+  const item = selectedItem();
+  if (item?.kind !== "route") return;
+  const input = controls.number;
+  const position = input.selectionStart;
+  const raw = input.value;
+  item.number = normalizeNumber(raw, item.route);
+  if (item.autoSize) {
+    item.size = item.number.length === 1 ? 120 : 100;
+    syncItemSize(item);
+  }
+  if (raw !== item.number) {
+    input.value = item.number;
+    const caret = normalizeNumber(raw.slice(0, position), item.route).length;
+    input.setSelectionRange(caret, caret);
+  }
+  refresh();
+}
+
 controls.number.addEventListener("input", event => {
   if (!event.isComposing) updateNumber();
 });
 controls.number.addEventListener("compositionend", updateNumber);
-controls.numberSize.addEventListener("input", () => {
-  const value = controls.numberSize.valueAsNumber;
-  if (!Number.isFinite(value)) return;
-  currentEntry().numberSize = normalizeNumberSize(value);
+controls.routeScale.addEventListener("input", () => {
+  const item = selectedItem();
+  const value = controls.routeScale.valueAsNumber;
+  if (item?.kind !== "route" || !Number.isFinite(value)) return;
+  const scale = Math.max(minFigureScale, value / 100);
+  if (scale === 1) delete item.figureScale;
+  else item.figureScale = scale;
   refresh();
 });
-controls.numberSize.addEventListener("blur", () => {
-  controls.numberSize.value = currentEntry().numberSize;
+controls.routeScale.addEventListener("blur", () => {
+  const item = selectedItem();
+  if (item?.kind === "route") controls.routeScale.value = roundTenth((item.figureScale ?? 1) * 100);
 });
-
-function updateNumber() {
-  const input = controls.number;
-  const position = input.selectionStart;
-  const raw = input.value;
-  const entry = currentEntry();
-  entry.number = normalizeNumber(raw, entry.route);
-  if (raw !== entry.number) {
-    input.value = entry.number;
-    const caret = normalizeNumber(raw.slice(0, position), entry.route).length;
-    input.setSelectionRange(caret, caret);
-  }
-  controls.numberSize.disabled = controls.number.disabled || !entry.number;
+controls.size.addEventListener("input", () => {
+  const item = selectedItem();
+  const value = controls.size.valueAsNumber;
+  if (!item || !Number.isFinite(value)) return;
+  const factor = itemSizeFieldScale(item);
+  item.size = normalizeSize(item.kind, factor === 1 ? Math.round(value) : value / factor);
+  if (item.kind === "route") item.autoSize = false;
+  if (item.kind === "text") syncTextLineGap(item);
+  if (item.kind === "roadname") syncRoadNameMargin(item);
   refresh();
+});
+controls.size.addEventListener("blur", () => {
+  const item = selectedItem();
+  if (item) syncItemSize(item);
+});
+controls.spacing.addEventListener("input", () => {
+  const item = selectedItem();
+  if (item?.kind !== "text") return;
+  const value = controls.spacing.valueAsNumber;
+  item.spacing = Number.isFinite(value) ? Math.max(-100, Math.min(400, value)) : null;
+  refresh();
+});
+controls.spacing.addEventListener("blur", () => {
+  const item = selectedItem();
+  if (item?.kind === "text") controls.spacing.value = item.spacing ?? "";
+});
+controls.lineGap.addEventListener("input", () => {
+  const item = selectedItem();
+  if (item?.kind !== "text") return;
+  const value = controls.lineGap.valueAsNumber;
+  if (Number.isFinite(value)) item.lineGap = Math.max(0, value) / figureSizeScale(item);
+  else delete item.lineGap;
+  refresh();
+});
+controls.lineGap.addEventListener("blur", () => {
+  const item = selectedItem();
+  if (item?.kind === "text") syncTextLineGap(item);
+});
+for (const [input, key] of [[controls.japaneseWidth, "japaneseWidthScale"], [controls.romanWidth, "romanWidthScale"]]) {
+  input.addEventListener("input", () => {
+    const item = selectedItem();
+    if (item?.kind !== "text") return;
+    const width = normalizeTextWidth(input.valueAsNumber);
+    if (width === 100) delete item[key];
+    else item[key] = width;
+    refresh();
+  });
+  input.addEventListener("blur", () => {
+    const item = selectedItem();
+    if (item?.kind === "text") input.value = item[key] ?? 100;
+  });
 }
+controls.textWidth.addEventListener("input", () => {
+  const item = selectedItem();
+  const value = controls.textWidth.valueAsNumber;
+  if (!item || !Number.isFinite(value)) return;
+  item.widthScale = normalizeTextWidth(value);
+  refresh();
+});
+controls.textWidth.addEventListener("blur", () => {
+  const item = selectedItem();
+  if (item) controls.textWidth.value = item.widthScale;
+});
 
-function move(dx, dy, updateFields = true) {
-  const entry = currentEntry();
-  Object.assign(entry, constrain(blocks[state.selected].bounds, currentTemplate().height, dx, dy));
+function move(item, dx, dy, updateFields = true) {
+  Object.assign(item, constrain(elements[item.id].bounds, currentTemplate().height, dx, dy, currentTemplate().width));
+  if (drag?.item === item && drag.snapTargets) {
+    const bounds = elements[item.id].bounds;
+    const moved = { x1: bounds.x1 + item.dx, x2: bounds.x2 + item.dx, y1: bounds.y1 + item.dy, y2: bounds.y2 + item.dy };
+    drag.guides = alignmentGuides(moved, drag.snapTargets);
+  }
   if (updateFields) syncPosition();
   refresh();
 }
 
 for (const key of ["dx", "dy"]) {
   controls[key].addEventListener("input", () => {
+    const item = selectedItem();
     const value = controls[key].valueAsNumber;
-    if (!Number.isFinite(value)) return;
-    const position = { ...currentEntry(), [key]: value };
-    move(position.dx, position.dy, false);
+    if (!item || !Number.isFinite(value)) return;
+    const position = { dx: item.dx, dy: item.dy, [key]: value };
+    move(item, position.dx, position.dy, false);
   });
   controls[key].addEventListener("change", syncPosition);
   controls[key].addEventListener("blur", syncPosition);
 }
 controls.reset.addEventListener("click", () => {
-  Object.assign(currentEntry(), { dx: 0, dy: 0 });
+  const item = selectedItem();
+  if (item) {
+    Object.assign(item, { dx: 0, dy: 0 });
+    syncPosition();
+    refresh();
+  }
+});
+controls.resetLayout.addEventListener("click", () => {
+  for (const item of currentItems()) Object.assign(item, { dx: 0, dy: 0 });
+  const key = layoutKey(state.id, state.junction);
+  const template = activeArrowLayout();
+  const visibility = Object.entries(state.arrowTransforms[key] ?? {}).flatMap(([index, settings]) => {
+    if (template.arrowSpecs[index]?.label && settings.hidden) return [[index, { hidden: true }]];
+    return settings.layerHidden ? [[index, { layerHidden: true }]] : [];
+  });
+  delete state.arrowLengths[key];
+  delete state.arrowTransforms[key];
+  if (visibility.length) state.arrowTransforms[key] = Object.fromEntries(visibility);
   syncPosition();
   refresh();
 });
@@ -254,52 +1764,955 @@ function pointerPosition(event) {
   return new DOMPoint(event.clientX, event.clientY).matrixTransform(svg.getScreenCTM().inverse());
 }
 
+function endDrag(cancel = false) {
+  const hadGuides = Boolean(drag?.guides?.length);
+  const hadMarquee = Boolean(drag?.marquee && drag.box);
+  if (drag?.sketch) {
+    const pointer = drag.pointer;
+    drag = null;
+    if (svg.hasPointerCapture?.(pointer)) svg.releasePointerCapture(pointer);
+    if (drawingRoad) renderRoadDraft();
+    return;
+  }
+  if (drag?.placement) {
+    const { pointer, placement } = drag;
+    drag = null;
+    placement.guide?.remove();
+    if (svg.hasPointerCapture?.(pointer)) svg.releasePointerCapture(pointer);
+    return;
+  }
+  if (drag) drag.guides = [];
+  if (drag?.marquee) drag.box = null;
+  if (cancel && drag?.initialState) {
+    for (const key of Object.keys(state)) delete state[key];
+    Object.assign(state, drag.initialState);
+    syncBoard();
+    render();
+  } else if (drag) {
+    persist();
+    recordHistory();
+  }
+  drag = null;
+  if (hadGuides || hadMarquee) render();
+  controls.stage.classList.remove("dragging");
+  controls.stage.classList.remove("selecting");
+  history.group = null;
+  history.lastGroup = null;
+}
+
+function alignmentGuides(box, targets) {
+  const guides = [];
+  const values = (min, max) => [min, (min + max) / 2, max];
+  for (const target of targets) {
+    for (const x of values(box.x1, box.x2)) {
+      if (values(target.x1, target.x2).some(value => Math.abs(value - x) < 0.11)) {
+        guides.push({ x1: x, y1: Math.min(box.y1, target.y1), x2: x, y2: Math.max(box.y2, target.y2) });
+      }
+    }
+    for (const y of values(box.y1, box.y2)) {
+      if (values(target.y1, target.y2).some(value => Math.abs(value - y) < 0.11)) {
+        guides.push({ x1: Math.min(box.x1, target.x1), y1: y, x2: Math.max(box.x2, target.x2), y2: y });
+      }
+    }
+  }
+  return guides;
+}
+
+function dragDelta(dx, dy, constrained) {
+  if (!constrained || (!dx && !dy)) return [dx, dy];
+  const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * Math.PI / 4;
+  const ux = Math.cos(angle), uy = Math.sin(angle);
+  const distance = dx * ux + dy * uy;
+  return [distance * ux, distance * uy];
+}
+
+function snapTolerance() {
+  const matrix = svg.getScreenCTM();
+  return Math.min(100, 8 / (Math.hypot(matrix.a, matrix.b) || 1));
+}
+
+function pointBounds(points) {
+  const xs = points.map(point => point[0]), ys = points.map(point => point[1]);
+  return { x1: Math.min(...xs), x2: Math.max(...xs), y1: Math.min(...ys), y2: Math.max(...ys) };
+}
+
+function rotatedCorners(points, angle) {
+  const local = angle ? points.map(point => rotateVector(point, -angle)) : points;
+  const corners = boxAnchors(pointBounds(local)).slice(0, 4);
+  return angle ? corners.map(point => rotateVector(point, angle)) : corners;
+}
+
+const boxCenter = ({ x1, x2, y1, y2 }) => [(x1 + x2) / 2, (y1 + y2) / 2];
+const arrowFigureBounds = (template, index) =>
+  pointBounds(template.arrowSpecs[index].arrowDrawing?.points ?? template.arrows[index]);
+
+function selectionBounds(template) {
+  const boxes = [...selectedIds].map(id => elements[id].box)
+    .concat([...selectedArrows].map(index => arrowFigureBounds(template, index)));
+  return pointBounds(boxes.flatMap(({ x1, y1, x2, y2 }) => [[x1, y1], [x2, y2]]));
+}
+
+function arrowDragTargets(template, excludeArrows, excludeItems = []) {
+  const frame = currentFrame();
+  const inner = frame.inset + (frame.strokeWidth ?? 0) / 2;
+  const figures = currentItems().filter(item => !item.hidden && !excludeItems.includes(item.id)).map(item => elements[item.id]);
+  const roadEnds = figures.flatMap(figure => figure.endShape?.ends ?? []);
+  const boxes = [{ x1: inner, y1: inner, x2: template.width - inner, y2: template.height - inner },
+    ...figures.map(figure => figure.box)];
+  const boxPoints = [...roadEnds, ...boxes.flatMap(boxAnchors)];
+  const targets = template.arrows.flatMap((points, index) => template.hiddenArrows[index] || excludeArrows.includes(index)
+    ? [] : [arrowAnchors(points, template.arrowSpecs[index], arrowFigureBounds(template, index))]);
+  return {
+    anchors: [...targets.flatMap(target => target.anchors), ...boxPoints],
+    ends: [...targets.flatMap(target => target.ends), ...boxPoints],
+  };
+}
+
+function snapArrowDrag(delta, event) {
+  const length = Math.hypot(...delta);
+  if (!length || event.ctrlKey || event.metaKey) return { delta, matches: [] };
+  const direction = event.shiftKey ? delta.map(value => value / length) : undefined;
+  return snapArrow(drag.sources, drag.targets, delta, snapTolerance(), direction);
+}
+
+function snapMovement(box, dx, dy, event) {
+  drag.snapTargets = null;
+  drag.guides = [];
+  if (event.ctrlKey || event.metaKey) return [dx, dy];
+  const matrix = svg.getScreenCTM();
+  const tolerance = Math.min(100, 8 / Math.max(0.0001, Math.hypot(matrix.a, matrix.b)));
+  const corners = b => [[b.x1, b.y1], [b.x2, b.y1], [b.x1, b.y2], [b.x2, b.y2]];
+  const targets = currentItems().filter(item => item.id !== drag.item.id && !item.hidden)
+    .map(item => elements[item.id].box);
+  const template = currentTemplate();
+  const frame = currentFrame();
+  const inner = frame.inset + (frame.strokeWidth ?? 0) / 2;
+  targets.push({ x1: inner, y1: inner, x2: template.width - inner, y2: template.height - inner });
+  const shifted = { x1: box.x1 + dx, x2: box.x2 + dx, y1: box.y1 + dy, y2: box.y2 + dy };
+  const source = corners(shifted);
+  let vertex;
+  for (const target of targets) for (const [tx, ty] of corners(target)) for (const [sx, sy] of source) {
+    const cx = tx - sx, cy = ty - sy, distance = Math.hypot(cx, cy);
+    if (distance <= tolerance && (!vertex || distance < vertex.distance)) vertex = { cx, cy, distance };
+  }
+  const xs = [shifted.x1, (shifted.x1 + shifted.x2) / 2, shifted.x2];
+  const ys = [shifted.y1, (shifted.y1 + shifted.y2) / 2, shifted.y2];
+  let bestX = tolerance + 1, bestY = tolerance + 1, adjustX = 0, adjustY = 0;
+  for (const target of targets) {
+    for (const a of xs) for (const b of [target.x1, (target.x1 + target.x2) / 2, target.x2]) {
+      if (Math.abs(b - a) < bestX) { bestX = Math.abs(b - a); adjustX = b - a; }
+    }
+    for (const a of ys) for (const b of [target.y1, (target.y1 + target.y2) / 2, target.y2]) {
+      if (Math.abs(b - a) < bestY) { bestY = Math.abs(b - a); adjustY = b - a; }
+    }
+  }
+  const cx = vertex?.cx ?? (bestX <= tolerance ? adjustX : 0);
+  const cy = vertex?.cy ?? (bestY <= tolerance ? adjustY : 0);
+  if (vertex || bestX <= tolerance || bestY <= tolerance) drag.snapTargets = targets;
+  if (!event.shiftKey) return [dx + cx, dy + cy];
+  const length = Math.hypot(dx, dy);
+  if (!length) return [dx, dy];
+  const ux = dx / length, uy = dy / length;
+  const candidates = vertex ? [cx * ux + cy * uy]
+    : [Math.abs(ux) > 0.001 && bestX <= tolerance ? cx / ux : Infinity,
+      Math.abs(uy) > 0.001 && bestY <= tolerance ? cy / uy : Infinity];
+  const correction = candidates.filter(Number.isFinite).sort((a, b) => Math.abs(a) - Math.abs(b))[0] ?? 0;
+  return Math.abs(correction) <= tolerance ? [dx + correction * ux, dy + correction * uy] : [dx, dy];
+}
+
+function beginGroupDrag(event, initialState) {
+  if (selectionCount() < 2) return false;
+  const template = currentTemplate();
+  const members = currentItems().filter(item => selectedIds.has(item.id))
+    .map(item => ({ item, dx: item.dx, dy: item.dy, box: { ...elements[item.id].box } }));
+  for (const index of selectedArrows) {
+    const settings = arrowSettings(index);
+    members.push({ index, dx: settings.dx ?? 0, dy: settings.dy ?? 0, box: arrowFigureBounds(template, index) });
+  }
+  const anchors = boxAnchors(selectionBounds(template));
+  drag = { group: members, pointer: event.pointerId, start: pointerPosition(event), initialState,
+    sources: { anchors, ends: anchors.slice(0, 4) },
+    targets: arrowDragTargets(template, [...selectedArrows], [...selectedIds]) };
+  history.group = "group-drag";
+  svg.setPointerCapture(event.pointerId);
+  controls.stage.classList.add("dragging");
+  return true;
+}
+
+function moveGroup(members, dx, dy, matches) {
+  const template = currentTemplate();
+  const bounds = members.map(({ item, box }) => item
+    ? [[-box.x1, template.width - box.x2], [-box.y1, template.height - box.y2]]
+    : arrowMoveRange(box, template));
+  const lowX = Math.max(...bounds.map(([x]) => x[0]));
+  const highX = Math.min(...bounds.map(([x]) => x[1]));
+  const lowY = Math.max(...bounds.map(([, y]) => y[0]));
+  const highY = Math.min(...bounds.map(([, y]) => y[1]));
+  const x = Math.round(Math.max(lowX, Math.min(highX, dx)) * 10) / 10;
+  const y = Math.round(Math.max(lowY, Math.min(highY, dy)) * 10) / 10;
+  if (matches) drag.guides = arrowSnapGuides(matches, x, y);
+  const key = layoutKey(state.id, state.junction);
+  for (const member of members) {
+    if (member.item) Object.assign(member.item, { dx: member.dx + x, dy: member.dy + y });
+    else {
+      const entries = state.arrowTransforms[key] ??= {};
+      Object.assign(entries[member.index] ??= {}, { dx: member.dx + x, dy: member.dy + y });
+    }
+  }
+  refresh();
+}
+
+function arrowMoveRange({ x1, x2, y1, y2 }, { width, height }) {
+  const range = (start, end, extent) => start >= 0 && end <= extent
+    ? [-start, extent - end]
+    : [1 - end, extent - start - 1];
+  return [range(x1, x2, width), range(y1, y2, height)];
+}
+
+function startArrowEndDrag(index, end, event, initialState) {
+  if (selectedArrow !== index || selectionCount() !== 1) {
+    selectArrow(index);
+    initialState.selected = state.selected;
+  }
+  const template = currentTemplate();
+  const spec = template.arrowSpecs[index], points = template.arrows[index];
+  const settings = arrowSettings(index);
+  const isTail = end === "tail";
+  const angle = arrowRotation(spec, settings);
+  const axis = rotateVector(spec[end], angle);
+  const { head, tail } = arrowEnds(points, spec);
+  const point = isTail ? tail : head, fixed = isTail ? head : tail;
+  drag = {
+    arrowEnd: { index, end, spec, point, fixed, axis, angle, pivot: template.arrowPivots[index],
+      dx: settings.dx ?? 0, dy: settings.dy ?? 0, scale: arrowScale(settings),
+      length: spec.endAdjustments[end], minLength: spec.endAdjustments[`${end}Min`] },
+    start: pointerPosition(event), pointer: event.pointerId, initialState,
+    sources: { ends: [point], anchors: [point] }, targets: arrowDragTargets(template, [index]),
+  };
+  history.group = `arrow-${end}:${index}`;
+  svg.setPointerCapture(event.pointerId);
+  controls.stage.classList.add("dragging");
+}
+
+function moveArrowEnd(delta, event) {
+  const { index, end, spec, point, fixed, axis: [ux, uy], angle, pivot, dx, dy, length, minLength, scale } = drag.arrowEnd;
+  const key = layoutKey(state.id, state.junction);
+  if (!delta[0] && !delta[1]) {
+    if (!drag.moved) return;
+    for (const name of ["arrowLengths", "arrowTransforms"]) {
+      const original = drag.initialState[name][key];
+      if (original) state[name][key] = structuredClone(original);
+      else delete state[name][key];
+    }
+    drag.moved = false;
+    drag.guides = [];
+    refresh();
+    return;
+  }
+  drag.moved = true;
+  const { delta: correction, matches } = event.ctrlKey || event.metaKey ? { delta, matches: [] }
+    : snapArrow(drag.sources, drag.targets, delta, snapTolerance());
+  const span = point.map((value, i) => value - fixed[i]);
+  const target = span.map((value, i) => value + correction[i]);
+  const distance = Math.hypot(...target);
+  const parallel = span[0] * ux + span[1] * uy;
+  const normal = span[0] * uy - span[1] * ux;
+  // An end extends along its own axis before the figure turns about the opposite end.
+  const projected = spec.circular ? target[0] * ux + target[1] * uy : parallel;
+  const along = (projected < 0 ? -1 : 1) * Math.sqrt(Math.max(0, distance * distance - normal * normal));
+  const newLength = Math.max(minLength, length + (along - parallel) / scale);
+  const travel = (newLength - length) * scale;
+  const stretched = [span[0] + ux * travel, span[1] + uy * travel];
+  const desiredAngle = distance < 0.01 ? angle : angle + vectorAngle(target) - vectorAngle(stretched);
+  const nextAngle = rotationAngle(event.shiftKey ? snapRotation(desiredAngle) : desiredAngle);
+  const turn = nextAngle - angle;
+  const [px, py] = rotateVector([pivot.x - fixed[0], pivot.y - fixed[1]], turn);
+  const [ex, ey] = rotateVector(stretched, turn);
+  drag.guides = arrowSnapGuides(matches, ex - span[0], ey - span[1]);
+  const changes = { angle: nextAngle - (spec.baseAngle ?? 0), dx: dx + fixed[0] + px - pivot.x, dy: dy + fixed[1] + py - pivot.y };
+  if (end === "tail") changes.tail = newLength;
+  else (state.arrowLengths[key] ??= {})[spec.key] = newLength;
+  updateArrow(index, changes);
+}
+
+function startFigureEnd(side, event, initialState) {
+  const item = selectedItem();
+  const { ends, minLength, scale, lengthKey, defaultAngle } = elements[item.id].endShape;
+  const point = ends[side], fixed = ends[1 - side];
+  const fixedLength = item.kind === "bridge" ? linkedBridgeSpan(item, bridgeSources(currentTemplate())) : undefined;
+  drag = { figureEnd: { item, side, point, fixed, minLength, scale, lengthKey, defaultAngle, fixedLength, base: { ...item } },
+    start: pointerPosition(event), pointer: event.pointerId, initialState,
+    sources: { ends: [point], anchors: [point] }, targets: arrowDragTargets(currentTemplate(), [], [item.id]) };
+  history.group = `figure-end:${item.id}`;
+  svg.setPointerCapture(event.pointerId);
+  controls.stage.classList.add("dragging");
+}
+
+function moveFigureEnd(delta, event) {
+  const { item, side, point, fixed, minLength, scale, lengthKey, defaultAngle, fixedLength, base } = drag.figureEnd;
+  const setShape = ({ roadAngle, [lengthKey]: length, dx, dy }) => {
+    Object.assign(item, { dx, dy });
+    if (roadAngle !== undefined && roadAngle !== defaultAngle) item.roadAngle = roadAngle;
+    else delete item.roadAngle;
+    if (length !== undefined) item[lengthKey] = length;
+    else delete item[lengthKey];
+    syncPosition();
+    refresh();
+  };
+  if (!delta[0] && !delta[1]) {
+    if (drag.moved) {
+      drag.moved = false;
+      drag.guides = [];
+      setShape(base);
+    }
+    return;
+  }
+  drag.moved = true;
+  const { delta: corrected, matches } = event.ctrlKey || event.metaKey ? { delta, matches: [] }
+    : snapArrow(drag.sources, drag.targets, delta, snapTolerance());
+  const span = point.map((value, i) => value - fixed[i]);
+  const target = span.map((value, i) => value + corrected[i]);
+  const distance = Math.hypot(...target);
+  const length = fixedLength ?? Math.max(minLength, distance);
+  const flip = side === 0 ? 180 : 0;
+  const rawAngle = distance < 0.01 ? (base.roadAngle ?? defaultAngle) : vectorAngle(target) - flip;
+  const roadAngle = rotationAngle(event.shiftKey ? snapRotation(rawAngle) : rawAngle);
+  const [x, y] = rotateVector([length, 0], roadAngle + flip);
+  drag.guides = arrowSnapGuides(matches, x - span[0], y - span[1]);
+  setShape({
+    roadAngle, [lengthKey]: fixedLength !== undefined || Math.abs(length - Math.hypot(...span)) < 0.00001
+      ? base[lengthKey] : length / scale,
+    dx: base.dx + (x - span[0]) / 2, dy: base.dy + (y - span[1]) / 2,
+  });
+}
+
+function badgePartOffset(box, panel, [dx, dy]) {
+  const limit = (value, min, max) => min <= max ? Math.max(min, Math.min(max, value)) : (min + max) / 2;
+  return [limit(dx, panel.x1 - box.x1, panel.x2 - box.x2), limit(dy, panel.y1 - box.y1, panel.y2 - box.y2)];
+}
+
+function setBadgePartOffset(item, key, base, [dx, dy]) {
+  const part = badgePartStyle(item, key, true);
+  const profile = expresswayPanel.parts[key];
+  const scale = figureSizeScale(item);
+  part.x = (base.x ?? profile.x) + dx / scale;
+  part.y = (base.y ?? profile.y) + dy / scale;
+}
+
+function nudgeBadgePart(item, key, dx, dy, measure = false) {
+  const info = measure ? geometryFor(item, font, latinFont() ?? font) : elements[item.id];
+  const { interior, parts } = info.expresswayWorld;
+  const offset = badgePartOffset(parts[key], interior, [dx, dy]);
+  if (offset.some(Boolean)) setBadgePartOffset(item, key, badgePartStyle(item, key), offset);
+  refresh();
+}
+
+function startBadgeEdit(item, key, corner, event, initialState) {
+  const geometry = elements[item.id];
+  const { interior, parts } = geometry.expresswayWorld;
+  const box = key ? parts[key] : geometry.box;
+  const corners = boxAnchors(box);
+  drag = {
+    pointer: event.pointerId, initialState, start: pointerPosition(event),
+    badgeEdit: { item, key, box, interior, base: key ? { ...badgePartStyle(item, key) } : { ...item },
+      anchor: corner === null ? null : corners[3 - corner], handle: corners[corner],
+      targets: [...boxAnchors(interior), ...Object.entries(parts).filter(([id]) => id !== key).flatMap(([, bounds]) => boxAnchors(bounds))] },
+  };
+  history.group = `expressway:${item.id}:${key || "panel"}`;
+  svg.setPointerCapture(event.pointerId);
+  controls.stage.classList.add("dragging");
+}
+
+function moveBadgeEdit(dx, dy, event) {
+  const { item, key, box, interior, base, anchor, handle, targets } = drag.badgeEdit;
+  if (!dx && !dy) {
+    if (!drag.moved) return;
+    const original = drag.initialState.layouts[layoutKey(state.id, state.junction)].find(({ id }) => id === item.id);
+    for (const property of ["badgeWidth", "badgeHeight", "badgeParts", "dx", "dy"]) {
+      if (original[property] === undefined) delete item[property];
+      else item[property] = structuredClone(original[property]);
+    }
+    drag.moved = false;
+    drag.guides = [];
+  } else if (!anchor) {
+    drag.moved = true;
+    const input = dragDelta(dx, dy, event.shiftKey);
+    const tolerance = snapTolerance();
+    const bypass = event.ctrlKey || event.metaKey;
+    const { delta, matches } = bypass ? { delta: input, matches: [] }
+      : snapArrow({ anchors: boxAnchors(box), ends: [] }, { anchors: targets, ends: [] }, input, tolerance);
+    const source = boxCenter(box), target = boxCenter(interior);
+    if (!bypass) for (const coord of [0, 1]) {
+      const centered = target[coord] - source[coord];
+      if (Math.abs(centered - input[coord]) > tolerance) continue;
+      delta[coord] = centered;
+      matches.push({ source, target, coord });
+    }
+    const offset = badgePartOffset(box, interior, delta);
+    setBadgePartOffset(item, key, base, offset);
+    drag.guides = arrowSnapGuides(matches, ...offset);
+  } else {
+    drag.moved = true;
+    const [vx, vy] = handle.map((value, i) => value - anchor[i]);
+    const ratio = 1 + (dx * vx + dy * vy) / (vx * vx + vy * vy);
+    const [cx, cy] = boxCenter(box);
+    if (key) {
+      const initialSize = base.size ?? 100;
+      const size = Math.max(5, initialSize * ratio);
+      const scale = size / initialSize;
+      const left = anchor[0] + (box.x1 - anchor[0]) * scale, right = anchor[0] + (box.x2 - anchor[0]) * scale;
+      const top = anchor[1] + (box.y1 - anchor[1]) * scale, bottom = anchor[1] + (box.y2 - anchor[1]) * scale;
+      const [adjustX, adjustY] = badgePartOffset({ x1: left, x2: right, y1: top, y2: bottom }, interior, [0, 0]);
+      setBadgePartOffset(item, key, base, [(left + right) / 2 - cx + adjustX, (top + bottom) / 2 - cy + adjustY]);
+      badgePartStyle(item, key, true).size = size;
+    } else {
+      const [w, h] = [Math.max(1, event.shiftKey ? Math.abs(vx) * ratio : (vx + dx) * Math.sign(vx)),
+        Math.max(1, event.shiftKey ? Math.abs(vy) * ratio : (vy + dy) * Math.sign(vy))];
+      const scale = figureSizeScale(item);
+      item.badgeWidth = w / scale;
+      item.badgeHeight = h / scale;
+      item.dx = base.dx + anchor[0] + Math.sign(vx) * w / 2 - cx;
+      item.dy = base.dy + anchor[1] + Math.sign(vy) * h / 2 - cy;
+    }
+  }
+  syncPosition();
+  refresh();
+}
+
+function startScaling(corner, event, initialState) {
+  const template = currentTemplate();
+  const { width, height, arrowPivots } = template;
+  const multiple = selectionCount() > 1;
+  const item = selectedItem();
+  if (!multiple && item?.kind === "expressway") {
+    startBadgeEdit(item, selectedBadgePart, corner, event, initialState);
+    return;
+  }
+  const index = selectedArrow;
+  const pivot = arrowPivots[index];
+  const corners = multiple ? boxAnchors(selectionBounds(template))
+    : item ? boxAnchors(elements[item.id].box) : pivot.corners;
+  const anchor = corners[3 - corner];
+  const vector = corners[corner].map((value, i) => value - anchor[i]);
+  const settings = item ?? arrowSettings(index);
+  const scaling = { item, index, pivot, anchor, vector, width, height, base: { ...settings } };
+  if (multiple || item?.kind === "route") {
+    const items = currentItems().filter(entry => selectedIds.has(entry.id)).map(entry => {
+      const { box } = elements[entry.id];
+      return { item: entry, dx: entry.dx, dy: entry.dy, scale: entry.figureScale ?? 1, box, center: boxCenter(box) };
+    });
+    const arrows = [...selectedArrows].map(index => ({
+      index, pivot: arrowPivots[index], base: { ...arrowSettings(index) }, center: boxCenter(arrowFigureBounds(template, index)),
+    }));
+    scaling.group = {
+      items, arrows, ratio: 1, requested: 1, centered: false,
+      limits: groupScaleLimits(items, arrows, anchor, width, height),
+      centeredLimits: multiple ? groupScaleLimits(items, arrows, null, width, height) : null,
+    };
+  }
+  drag = { scaling,
+    start: pointerPosition(event), initialState, pointer: event.pointerId };
+  history.group = multiple ? "scale-selection" : `scale:${item?.id ?? index}`;
+  svg.setPointerCapture(event.pointerId);
+  controls.stage.classList.add("dragging");
+}
+
+function groupScaleLimits(items, arrows, anchor, width, height) {
+  let min = Math.max(0, ...items.map(member => minFigureScale / member.scale), ...arrows.map(member => 25 / arrowSize(member.base.size)));
+  let max = Infinity;
+  for (const { box, center } of items) {
+    const [x, y] = anchor ?? center;
+    for (const [at, start, end, extent] of [[x, box.x1, box.x2, width], [y, box.y1, box.y2, height]]) {
+      for (const edge of [start, end]) {
+        const distance = edge - at;
+        if (distance < 0) {
+          min = Math.max(min, (extent - at) / distance);
+          max = Math.min(max, -at / distance);
+        } else if (distance > 0) {
+          min = Math.max(min, -at / distance);
+          max = Math.min(max, (extent - at) / distance);
+        }
+      }
+    }
+  }
+  // A selection that already overlaps a board edge can still return to its initial size.
+  return [Math.min(1, min), Math.max(1, max)];
+}
+
+function scaleSelection({ group, anchor }, requested, useCenters) {
+  const centered = Boolean(useCenters && group.centeredLimits);
+  const [min, max] = centered ? group.centeredLimits : group.limits;
+  const ratio = Math.max(min, Math.min(max, requested));
+  if (!Number.isFinite(ratio)) return;
+  const changed = ratio !== group.ratio || (ratio !== 1 && centered !== group.centered);
+  group.requested = requested;
+  group.centered = centered;
+  if (!changed) return;
+  group.ratio = ratio;
+  for (const { item, dx, dy, scale, center } of group.items) {
+    const [x, y] = centered ? center : anchor;
+    item.dx = dx + (item.x + dx - x) * (ratio - 1);
+    item.dy = dy + (item.y + dy - y) * (ratio - 1);
+    item.figureScale = Math.max(minFigureScale, scale * ratio);
+    if (item.figureScale === 1) delete item.figureScale;
+  }
+  if (group.arrows.length) {
+    const key = layoutKey(state.id, state.junction);
+    if (ratio === 1) {
+      const initial = drag.initialState.arrowTransforms[key];
+      if (initial) state.arrowTransforms[key] = structuredClone(initial);
+      else delete state.arrowTransforms[key];
+    } else {
+      const entries = state.arrowTransforms[key] ??= {};
+      for (const { index, pivot, base, center } of group.arrows) {
+        const [x, y] = centered ? center : anchor;
+        entries[index] = { ...base, size: arrowSize(base.size) * ratio,
+          dx: (base.dx ?? 0) + (pivot.x - x) * (ratio - 1),
+          dy: (base.dy ?? 0) + (pivot.y - y) * (ratio - 1) };
+      }
+    }
+  }
+  if (selectionCount() === 1 && group.items[0]?.item.kind === "route") {
+    controls.routeScale.value = roundTenth((group.items[0].item.figureScale ?? 1) * 100);
+    syncPosition();
+  }
+  refresh();
+}
+
+for (const type of ["keydown", "keyup"]) {
+  document.addEventListener(type, event => {
+    if (drag?.placement?.guide && ["Shift", "Control", "Meta"].includes(event.key)) {
+      updatePlacementGuide(drag.placement, event);
+    }
+    if (event.key !== "Shift") return;
+    const shift = type === "keydown" || event.shiftKey;
+    const scaling = drag?.scaling;
+    if (scaling?.group?.centeredLimits) {
+      scaleSelection(scaling, scaling.group.requested, shift);
+    }
+  });
+}
+
+function scaleItem({ item, base, anchor, vector, width, height }, ratio) {
+  const linkedLength = item.kind === "bridge" ? linkedBridgeSpan(item, bridgeSources(currentTemplate())) : undefined;
+  const placeAtSize = size => {
+    const bounds = geometryFor({ ...item, size }, font, latinFont() ?? font, linkedLength).bounds;
+    const dx = anchor[0] - (vector[0] > 0 ? bounds.x1 : bounds.x2);
+    const dy = anchor[1] - (vector[1] > 0 ? bounds.y1 : bounds.y2);
+    return { size, dx, dy, box: { x1: bounds.x1 + dx, x2: bounds.x2 + dx, y1: bounds.y1 + dy, y2: bounds.y2 + dy } };
+  };
+  let size = ratio === 1 ? base.size : normalizeSize(item.kind, Math.round(base.size * ratio));
+  let next = placeAtSize(size);
+  if (size > base.size && !onBoard(next.box, height, width)) {
+    let lo = base.size, hi = size;
+    while (lo + 1 < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (onBoard(placeAtSize(mid).box, height, width)) lo = mid;
+      else hi = mid;
+    }
+    size = lo;
+    next = placeAtSize(size);
+  }
+  if (item.size === size) return;
+  Object.assign(item, { size, dx: size === base.size ? base.dx : next.dx, dy: size === base.size ? base.dy : next.dy });
+  syncItemSize(item);
+  if (item.kind === "roadname") syncRoadNameMargin(item);
+  syncPosition();
+  refresh();
+}
+
+function scaleArrow({ index, pivot, anchor, base }, ratio) {
+  const [x, y] = anchor;
+  const initialSize = arrowSize(base.size);
+  const size = arrowSize(initialSize * ratio);
+  if (size === arrowSize(arrowSettings(index).size)) return;
+  if (size === initialSize) {
+    const key = layoutKey(state.id, state.junction);
+    const entries = state.arrowTransforms[key];
+    if (Object.keys(base).length) entries[index] = base;
+    else delete entries[index];
+    if (!Object.keys(entries).length) delete state.arrowTransforms[key];
+    refresh();
+    return;
+  }
+  const adjustment = 1 - size / initialSize;
+  updateArrow(index, { size, dx: (base.dx ?? 0) + (x - pivot.x) * adjustment,
+    dy: (base.dy ?? 0) + (y - pivot.y) * adjustment });
+}
+
+function sampleRoad(event, force = false) {
+  const { points, preview } = drag.sketch;
+  const point = placementPoint(event, drag.sketch);
+  if (!point.every(Number.isFinite)) return;
+  const previous = points.at(-1);
+  const gap = previous ? Math.hypot(point[0] - previous[0], point[1] - previous[1]) : Infinity;
+  if (gap === 0 || (!force && gap < 6)) return;
+  if (points.length >= 1200) drag.sketch.points = points.filter((_, index) => index % 2 === 0 || index === points.length - 1);
+  drag.sketch.points.push(point);
+  preview.setAttribute("points", drag.sketch.points.map(pair => pair.join(",")).join(" "));
+}
+
+function placementPoint(event, { width, height }) {
+  const { x, y } = pointerPosition(event);
+  return [Math.max(0, Math.min(width, x)), Math.max(0, Math.min(height, y))];
+}
+
+function placementVertices(template) {
+  const vertices = new Map();
+  const add = ([x, y]) => {
+    if (!(x >= 0 && y >= 0 && x <= template.width && y <= template.height)) return;
+    const key = `${Math.round(x * 1e6)},${Math.round(y * 1e6)}`;
+    if (!vertices.has(key)) vertices.set(key, [x, y]);
+  };
+  template.arrows.forEach((points, index) => {
+    if (template.hiddenArrows[index]) return;
+    const { head, tail } = arrowEnds(points, template.arrowSpecs[index]);
+    [head, tail, ...template.arrowPivots[index].bends].filter(Boolean).forEach(add);
+  });
+  for (const { id, kind, hidden } of currentItems()) {
+    if (kind === "bridge" && !hidden) elements[id]?.endShape?.ends.forEach(add);
+  }
+  return [...vertices.values()];
+}
+
+function closestPlacementVertex([x, y], vertices, matches = () => true) {
+  let limit = snapTolerance(), chosen;
+  for (const point of vertices) {
+    const distance = Math.hypot(point[0] - x, point[1] - y);
+    if (distance <= limit && matches(point)) {
+      chosen = point;
+      limit = distance;
+    }
+  }
+  return chosen;
+}
+
+function constrainedPlacementEnd(start, panel, delta, axis) {
+  const limits = [panel.width, panel.height].map((extent, i) => {
+    const component = axis[i];
+    if (Math.abs(component) < 1e-12) return Infinity;
+    return ((component > 0 ? extent : 0) - start[i]) / component;
+  });
+  const length = Math.min(delta[0] * axis[0] + delta[1] * axis[1], ...limits);
+  return [panel.width, panel.height].map((extent, i) => Math.max(0, Math.min(extent, start[i] + axis[i] * length)));
+}
+
+function placementEnd({ start, pointerStart, panel, cursor, vertices }, event) {
+  if (cursor.every((value, i) => value === pointerStart[i])) return { end: start, snapped: false };
+  const delta = cursor.map((value, i) => value - start[i]);
+  const axis = event.shiftKey ? rotateVector([1, 0], snapRotation(vectorAngle(delta))) : null;
+  const end = axis ? constrainedPlacementEnd(start, panel, delta, axis) : cursor;
+  const vertex = !event.ctrlKey && !event.metaKey && delta.some(Boolean) && closestPlacementVertex(end, vertices, ([x, y]) => {
+    const dx = x - start[0], dy = y - start[1];
+    if (Math.hypot(dx, dy) < 1e-7) return true;
+    return !axis || (dx * axis[0] + dy * axis[1] > 0 && Math.abs(dx * axis[1] - dy * axis[0]) < 1e-6);
+  });
+  const snapped = Boolean(vertex && Math.hypot(vertex[0] - start[0], vertex[1] - start[1]) >= 1e-7);
+  return { end: snapped ? vertex : end, snapped };
+}
+
+function updatePlacementGuide(draft, event) {
+  const { end: [x, y], snapped } = placementEnd(draft, event);
+  draft.guide.setAttribute("x2", x);
+  draft.guide.setAttribute("y2", y);
+  draft.guide.classList.toggle("snapped", snapped);
+}
+
+function finishPlacement(event, commit) {
+  const draft = drag.placement;
+  const { start, panel } = draft;
+  const { kind, linear } = placement;
+  const end = commit && linear ? placementEnd({ ...draft, cursor: placementPoint(event, panel) }, event).end : null;
+  endDrag();
+  if (!commit || (end && (!end.every(Number.isFinite) || end.every((value, i) => value === start[i]) ||
+      (kind === "bridge" && Math.hypot(end[0] - start[0], end[1] - start[1]) < bridgeDefaults.minLength)))) return;
+  history.group = null;
+  if (kind === "bridge") addItem(kind, start, end);
+  else if (end) appendRoad({ kind, points: [start, end] });
+  else if (kind === "ring") appendRoad({ kind, x: start[0], y: start[1] });
+  else addItem(kind, start);
+}
+
 svg.addEventListener("pointerdown", event => {
-  const key = event.target.dataset.direction;
-  if (!key || !event.isPrimary || event.button !== 0 || drag) return;
+  if (!event.isPrimary || event.button !== 0 || drag) return;
+  const badgePart = event.target.dataset.expresswayPart;
+  const id = event.target.dataset.item ?? event.target.dataset.expresswayOwner;
+  const arrow = event.target.dataset.arrow;
+  const arrowItem = event.target.dataset.arrowItem;
+  const arrowTail = event.target.dataset.arrowTail;
+  const figureEnd = event.target.dataset.roadnameEnd ?? event.target.dataset.bridgeEnd;
+  const widthHandle = event.target.dataset.widthHandle;
+  const scaleCorner = event.target.dataset.scaleCorner;
+  const editingFigure = [id, arrow, arrowItem, arrowTail, figureEnd, widthHandle, scaleCorner].some(value => value !== undefined);
   event.preventDefault();
   svg.focus({ preventScroll: true });
-  selectDirection(key);
-  const { dx, dy } = currentEntry();
-  drag = { pointer: event.pointerId, start: pointerPosition(event), dx, dy };
+  if (placement && !editingFigure) {
+    const template = currentTemplate();
+    const { width, height } = template;
+    const panel = { width, height };
+    const vertices = placement.linear ? placementVertices(template) : [];
+    const cursor = placementPoint(event, panel);
+    if (!cursor.every(Number.isFinite)) return;
+    const start = !(event.ctrlKey || event.metaKey) && closestPlacementVertex(cursor, vertices) || cursor;
+    const guide = placement.linear ? svgNode("line", { x1: start[0], y1: start[1], x2: start[0], y2: start[1], class: "placement-guide" }) : null;
+    drag = { pointer: event.pointerId, placement: { start, pointerStart: cursor, cursor, panel, guide, vertices } };
+    if (guide) svg.lastElementChild.append(guide);
+    svg.setPointerCapture(event.pointerId);
+    return;
+  }
+  const initialState = structuredClone(state);
+  if (drawingRoad) {
+    const { width, height } = drawingRoad;
+    const preview = svgNode("polyline", { class: "road-sketch" });
+    drag = { pointer: event.pointerId, initialState, sketch: { points: [], preview, width, height } };
+    svg.lastElementChild.append(preview);
+    sampleRoad(event, true);
+    svg.setPointerCapture(event.pointerId);
+    byId("confirm-road-draft").disabled = true;
+    return;
+  }
+  if (badgePart && !event.shiftKey && !multiSelectMode) {
+    selectItem(id, false, badgePart);
+    initialState.selected = state.selected;
+    startBadgeEdit(selectedItem(), badgePart, null, event, initialState);
+    return;
+  }
+  if (scaleCorner !== undefined) {
+    startScaling(Number(scaleCorner), event, initialState);
+    return;
+  }
+  if (figureEnd !== undefined) {
+    startFigureEnd(Number(figureEnd), event, initialState);
+    return;
+  }
+  if (arrowTail !== undefined) {
+    startArrowEndDrag(Number(arrowTail), "tail", event, initialState);
+    return;
+  }
+  if (arrowItem !== undefined) {
+    const index = Number(arrowItem);
+    if (event.shiftKey || multiSelectMode || !selectedArrows.has(index)) selectArrow(index, event.shiftKey || multiSelectMode);
+    if (!selectedArrows.has(index)) return;
+    if (beginGroupDrag(event, initialState)) return;
+    const template = currentTemplate(), points = template.arrows[index];
+    const box = arrowFigureBounds(template, index);
+    const settings = arrowSettings(index);
+    drag = { arrowItem: index, pointer: event.pointerId, start: pointerPosition(event),
+      dx: settings.dx ?? 0, dy: settings.dy ?? 0, box, initialState,
+      sources: arrowAnchors(points, template.arrowSpecs[index], box), targets: arrowDragTargets(template, [index]) };
+    history.group = `arrow-move:${index}`;
+    svg.setPointerCapture(event.pointerId);
+    controls.stage.classList.add("dragging");
+    return;
+  }
+  if (widthHandle && selectedItem()) {
+    const item = selectedItem();
+    const box = elements[item.id].box;
+    drag = { widthHandle, item, pointer: event.pointerId, start: pointerPosition(event),
+      widthScale: item.widthScale, dx: item.dx, width: box.x2 - box.x1, initialState };
+    history.group = `drag:${item.id}`;
+    svg.setPointerCapture(event.pointerId);
+    controls.stage.classList.add("dragging");
+    return;
+  }
+  if (arrow) {
+    const specs = currentTemplate().arrowSpecs;
+    startArrowEndDrag(specs.findIndex(spec => spec.key === arrow), "head", event, initialState);
+    return;
+  }
+  if (id === undefined) {
+    drag = { marquee: true, pointer: event.pointerId, start: pointerPosition(event), initialState,
+      additive: event.shiftKey || multiSelectMode, moved: false };
+    svg.setPointerCapture(event.pointerId);
+    controls.stage.classList.add("selecting");
+    return;
+  }
+  if (event.shiftKey || multiSelectMode || !selectedIds.has(id) || selectedBadgePart) selectItem(id ?? "", event.shiftKey || multiSelectMode);
+  if (!selectedIds.has(id)) return;
+  if (beginGroupDrag(event, initialState)) return;
+  const item = selectedItem();
+  if (!item) return;
+  const { dx, dy } = item;
+  drag = { item, pointer: event.pointerId, start: pointerPosition(event), dx, dy, box: { ...elements[item.id].box }, initialState };
+  history.group = `drag:${item.id}`;
   svg.setPointerCapture(event.pointerId);
   controls.stage.classList.add("dragging");
 });
 svg.addEventListener("pointermove", event => {
   if (drag?.pointer !== event.pointerId) return;
+  if (drag.placement) {
+    const draft = drag.placement;
+    if (draft.guide) {
+      draft.cursor = placementPoint(event, draft.panel);
+      updatePlacementGuide(draft, event);
+    }
+    return;
+  }
+  if (drag.sketch) {
+    sampleRoad(event);
+    return;
+  }
   const { x, y } = pointerPosition(event);
-  move(drag.dx + x - drag.start.x, drag.dy + y - drag.start.y);
+  if (drag.badgeEdit) {
+    moveBadgeEdit(x - drag.start.x, y - drag.start.y, event);
+    return;
+  }
+  if (drag.scaling) {
+    const [vx, vy] = drag.scaling.vector;
+    const ratio = 1 + ((x - drag.start.x) * vx + (y - drag.start.y) * vy) / Math.max(1, vx * vx + vy * vy);
+    if (drag.scaling.group) scaleSelection(drag.scaling, ratio, event.shiftKey);
+    else if (drag.scaling.item) scaleItem(drag.scaling, ratio);
+    else scaleArrow(drag.scaling, ratio);
+    return;
+  }
+  if (drag.arrowEnd) {
+    moveArrowEnd([x - drag.start.x, y - drag.start.y], event);
+    return;
+  }
+  if (drag.figureEnd) {
+    moveFigureEnd([x - drag.start.x, y - drag.start.y], event);
+    return;
+  }
+  if (drag.marquee) {
+    const matrix = svg.getScreenCTM();
+    const distance = Math.hypot(x - drag.start.x, y - drag.start.y);
+    const scale = Math.hypot(matrix.a, matrix.b) || 1;
+    if (distance * scale >= 3) drag.moved = true;
+    if (drag.moved) {
+      drag.box = { x1: Math.min(x, drag.start.x), y1: Math.min(y, drag.start.y),
+        x2: Math.max(x, drag.start.x), y2: Math.max(y, drag.start.y) };
+      render();
+    }
+    return;
+  }
+  if (drag.group) {
+    const delta = dragDelta(x - drag.start.x, y - drag.start.y, event.shiftKey);
+    const result = snapArrowDrag(delta, event);
+    moveGroup(drag.group, ...result.delta, result.matches);
+    return;
+  }
+  if (drag.arrowItem !== undefined) {
+    const rawDelta = dragDelta(x - drag.start.x, y - drag.start.y, event.shiftKey);
+    const { delta: [dx, dy], matches } = snapArrowDrag(rawDelta, event);
+    const [[lowX, highX], [lowY, highY]] = arrowMoveRange(drag.box, currentTemplate());
+    const moveX = Math.max(lowX, Math.min(highX, dx));
+    const moveY = Math.max(lowY, Math.min(highY, dy));
+    const nextX = Math.round((drag.dx + moveX) * 10) / 10;
+    const nextY = Math.round((drag.dy + moveY) * 10) / 10;
+    drag.guides = arrowSnapGuides(matches, nextX - drag.dx, nextY - drag.dy);
+    updateArrow(drag.arrowItem, { dx: nextX, dy: nextY });
+    return;
+  }
+  if (drag.widthHandle) {
+    const change = (x - drag.start.x) * (drag.widthHandle === "right" ? 1 : -1);
+    const next = Math.max(25, Math.min(200, Math.round(drag.widthScale * (1 + change / Math.max(1, drag.width)))));
+    const widthChange = drag.width * (next / drag.widthScale - 1);
+    drag.item.widthScale = next;
+    drag.item.dx = Math.round(drag.dx + widthChange * (drag.widthHandle === "right" ? 0.5 : -0.5));
+    const bounds = geometryFor(drag.item, font, latinFont() ?? font).bounds;
+    Object.assign(drag.item, constrain(bounds, currentTemplate().height, drag.item.dx, drag.item.dy, currentTemplate().width));
+    controls.textWidth.value = next;
+    syncPosition();
+    refresh();
+    return;
+  }
+  const [axisX, axisY] = dragDelta(x - drag.start.x, y - drag.start.y, event.shiftKey);
+  const [moveX, moveY] = snapMovement(drag.box, axisX, axisY, event);
+  move(drag.item, drag.dx + moveX, drag.dy + moveY);
 });
 for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
   svg.addEventListener(type, event => {
     if (drag?.pointer !== event.pointerId) return;
-    drag = null;
-    controls.stage.classList.remove("dragging");
+    if (drag.placement) {
+      finishPlacement(event, type === "pointerup");
+      return;
+    }
+    if (drag.sketch) {
+      if (type === "pointerup") {
+        sampleRoad(event, true);
+        const { points } = drag.sketch;
+        if (points.length > 1) {
+          recordDraftLayerChange();
+          const number = drawingRoad.nextStroke++;
+          const id = `draft-${number}`;
+          drawingRoad.strokes.push({ id, number, points, tolerance: Math.max(8, Math.min(36, snapTolerance() * 0.45)) });
+          drawingRoad.selected = id;
+        }
+      }
+      endDrag();
+      return;
+    }
+    if (drag.marquee && type === "pointerup") {
+      if (!drag.additive) clearSelection();
+      if (drag.moved) {
+        const b = drag.box;
+        for (const item of currentItems()) {
+          const box = elements[item.id].box;
+          if (!item.hidden && box.x1 <= b.x2 && box.x2 >= b.x1 && box.y1 <= b.y2 && box.y2 >= b.y1) selectedIds.add(item.id);
+        }
+        const template = currentTemplate();
+        template.arrows.forEach((points, index) => {
+          if (!template.hiddenArrows[index] && roadOverlaps(points, template.arrowSpecs[index], b)) selectedArrows.add(index);
+        });
+      }
+      state.selected = [...selectedIds].at(-1) ?? "";
+      selectedArrow = [...selectedArrows].at(-1) ?? null;
+      syncInspector();
+      drag.box = null;
+      endDrag();
+      controls.stage.classList.remove("selecting");
+      render();
+      return;
+    }
+    endDrag(type !== "pointerup");
+    controls.stage.classList.remove("selecting");
   });
 }
 svg.addEventListener("keydown", event => {
+  if (drawingRoad) return;
   const deltas = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-  if (!has(deltas, event.key)) return;
+  if (selectionCount() > 1 && Object.hasOwn(deltas, event.key)) {
+    event.preventDefault();
+    const template = currentTemplate();
+    const members = currentItems().filter(entry => selectedIds.has(entry.id)).map(entry => ({
+      item: entry, dx: entry.dx, dy: entry.dy, box: elements[entry.id].box,
+    }));
+    for (const index of selectedArrows) {
+      const settings = arrowSettings(index);
+      members.push({ index, dx: settings.dx ?? 0, dy: settings.dy ?? 0, box: arrowFigureBounds(template, index) });
+    }
+    const [x, y] = deltas[event.key], step = event.shiftKey ? 10 : 1;
+    moveGroup(members, x * step, y * step);
+    return;
+  }
+  const item = selectedItem();
+  if (!item && Number.isInteger(selectedArrow) && Object.hasOwn(deltas, event.key)) {
+    event.preventDefault();
+    const [x, y] = deltas[event.key], step = event.shiftKey ? 10 : 1;
+    const settings = arrowSettings(selectedArrow);
+    updateArrow(selectedArrow, { dx: (settings.dx ?? 0) + x * step, dy: (settings.dy ?? 0) + y * step });
+    return;
+  }
+  if (!item || !Object.hasOwn(deltas, event.key)) return;
   event.preventDefault();
   const [x, y] = deltas[event.key];
   const step = event.shiftKey ? 10 : 1;
-  const { dx, dy } = currentEntry();
-  move(dx + x * step, dy + y * step);
+  if (item.kind === "expressway" && selectedBadgePart) nudgeBadgePart(item, selectedBadgePart, x * step, y * step);
+  else move(item, item.dx + x * step, item.dy + y * step);
 });
 
 controls.download.addEventListener("click", () => {
   if (controls.download.disabled) return;
   const template = currentTemplate();
-  const { defs, painted } = drawSign(template, currentValues(), blocks, latinFont(), frames[state.frame]);
   const file = svgNode("svg", {
-    viewBox: `0 0 ${board.width} ${template.height}`,
-    width: `${board.width}mm`, height: `${template.height}mm`,
-  }, [defs, painted]);
+    viewBox: `0 0 ${template.width} ${template.height}`,
+    width: `${template.width}mm`, height: `${template.height}mm`,
+  }, [artwork.defs.cloneNode(true), artwork.painted.cloneNode(true)]);
   const xml = new XMLSerializer().serializeToString(file);
   const url = URL.createObjectURL(new Blob([xml], { type: "image/svg+xml;charset=utf-8" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = `aokan-${state.id}.svg`;
+  link.download = state.junction === "cross" ? `aokan-${state.id}.svg` : `aokan-${state.id}-${state.junction}.svg`;
   document.body.append(link);
   link.click();
   link.remove();
@@ -322,7 +2735,7 @@ async function loadArial(getFile, errorMessage) {
       return;
     }
     arial = face;
-    render();
+    refresh();
   } catch {
     controls.arialError.textContent = errorMessage;
   } finally {
@@ -344,8 +2757,10 @@ controls.arialFile.addEventListener("change", () => {
   if (file) loadArial(() => file, "ファイルを開けませんでした。Arial Bold の TTF または OTF を選んでください。");
 });
 
-syncFields();
+syncBoard();
+if (state.selected && currentItems().some(item => item.id === state.selected && !item.hidden)) selectedIds.add(state.selected);
 render();
+recordHistory();
 
 async function bundledFont(file) {
   const response = await fetch(new URL(`./assets/${file}`, import.meta.url));
@@ -353,31 +2768,27 @@ async function bundledFont(file) {
   return window.opentype.parse(await response.arrayBuffer());
 }
 
-function applyFootlessOne(face) {
-  const one = face.charToGlyph("1");
-  const height = one.getBoundingBox().y2;
-  const unit = height / 200;
-  const left = (one.advanceWidth - 78 * unit) / 2;
-  const x = coordinate => left + coordinate * unit;
-  const y = coordinate => coordinate * unit;
-  // Use the hand-drawn 1 from the route reference, retaining the font's advance.
-  const outline = new window.opentype.Path();
-  outline.unitsPerEm = face.unitsPerEm;
-  outline.moveTo(x(0), y(159));
-  outline.curveTo(x(26), y(160), x(43), y(175), x(47), y(200));
-  outline.lineTo(x(78), y(200));
-  outline.lineTo(x(78), 0);
-  outline.lineTo(x(39), 0);
-  outline.lineTo(x(39), y(128));
-  outline.lineTo(x(0), y(128));
-  outline.closePath();
-  one.path = outline;
+async function applyArialGlyphs(face) {
+  const response = await fetch(new URL("./assets/arial-bold-glyphs.json", import.meta.url));
+  if (!response.ok) throw new Error(`Glyph HTTP ${response.status}`);
+  const data = await response.json();
+  const scale = face.unitsPerEm / data.unitsPerEm;
+  for (const [char, glyphData] of Object.entries(data.glyphs)) {
+    const glyph = face.charToGlyph(char);
+    const path = new window.opentype.Path();
+    path.unitsPerEm = face.unitsPerEm;
+    path.commands = glyphData.commands.map(command => Object.fromEntries(
+      Object.entries(command).map(([key, value]) => [key, key === "type" ? value : value * scale]),
+    ));
+    glyph.path = path;
+    glyph.advanceWidth = glyphData.advance * scale;
+  }
   return face;
 }
 
 const [japaneseResult, latinResult] = await Promise.allSettled([
   bundledFont("MPLUSRounded1c-Regular.ttf"),
-  bundledFont("LiberationSans-Bold.ttf").then(applyFootlessOne),
+  bundledFont("LiberationSans-Bold.ttf").then(applyArialGlyphs),
 ]);
 font = japaneseResult.value;
 bundledLatin = latinResult.value;
