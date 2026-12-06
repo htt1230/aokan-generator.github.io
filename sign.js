@@ -1,7 +1,10 @@
-import { board, bridgeDefaults, defaultLineGap, defaultRoadFlatMargin, expresswayPanel, frames, isSingleLineText, textBoxDefaults } from "./templates.js";
+import { board, bridgeDefaults, defaultLineGap, defaultRoadFlatMargin, expresswayPanel, frames, guidanceTextHeight, isPlainTextFigure, pictogramPaths, textBoxDefaults } from "./templates.js";
 import { shields } from "./route-art.js";
-import { curvedRoadPath } from "./road-drawing.js";
+import { arcRoadOutline, curvedRoadPath } from "./road-drawing.js";
 import { arrowEnds } from "./arrow-snap.js";
+import { contourPath, drawContours, drawingRoadnames } from "./standard-contours.js";
+import { routes as dimensionedRoutes, roadnames as dimensionedRoadnames } from "./dimensioned-sign-art.js";
+import { dimensionedPictograms } from "./dimensioned-pictograms.js";
 
 const namespace = "http://www.w3.org/2000/svg";
 const xlink = "http://www.w3.org/1999/xlink";
@@ -11,6 +14,7 @@ const shieldClearance = 15; // Millimetres of board color beyond the white borde
 const roadJointTolerance = 0.2; // Includes rounding in the editor's snapped coordinates.
 const alphanumeric = /[\p{Script=Latin}\p{Decimal_Number}]/u;
 const han = /\p{Script=Han}/u;
+const meterDistance = /\p{Decimal_Number}\s*[mｍ]\s*$/iu;
 const kanjiWidth = 0.95;
 const shortKanjiSpacing = 105;
 const longKanjiSpacing = 20;
@@ -38,14 +42,15 @@ function positionPath(path, dx, dy = 0, scaleX = 1) {
   return path;
 }
 
-function line(font, value, x, y, height, reference, { mixedLatin, placeName = false, fromTop = false, centered = false, spacing = null, width = 1 } = {}) {
+function line(font, value, x, y, height, reference, { mixedLatin, digitFace, placeName = false, fromTop = false, centered = false, rightAligned = false, spacing = null, width = 1, maxWidth = Infinity } = {}) {
   if (!font || !value) return null;
   const kanjiSpacing = spacing ?? ([...value].filter(char => han.test(char)).length >= 3 ? longKanjiSpacing : shortKanjiSpacing);
   const runs = [];
   for (const character of value) {
+    const digit = digitFace && /[0-9]/.test(character);
     const latin = mixedLatin && alphanumeric.test(character);
-    const face = latin ? mixedLatin : font;
-    const sample = latin ? "H" : reference;
+    const face = digit ? digitFace : latin ? mixedLatin : font;
+    const sample = digit ? "0" : latin ? "H" : reference;
     const kanji = placeName && han.test(character);
     const previous = runs.at(-1);
     if (!kanji && previous?.face === face && previous.sample === sample && !previous.kanji) previous.value += character;
@@ -64,8 +69,9 @@ function line(font, value, x, y, height, reference, { mixedLatin, placeName = fa
   if (!path.commands.length) return null;
   const { x1, x2, y1, y2 } = path.getBoundingBox();
   const originY = centered ? y - (y1 + y2) / 2 : fromTop ? y - y1 : y;
-  positionPath(path, x - (x1 + x2) / 2 * width, originY, width);
-  return { path: path.toPathData(3), box: path.getBoundingBox() };
+  const fittedWidth = x2 > x1 && maxWidth > 0 ? Math.min(width, maxWidth / (x2 - x1)) : width;
+  positionPath(path, rightAligned ? x - x2 * fittedWidth : x - (x1 + x2) / 2 * fittedWidth, originY, fittedWidth);
+  return { path: path.toPathData(3), box: path.getBoundingBox(), widthLimited: fittedWidth < width };
 }
 
 function combine(boxes) {
@@ -86,15 +92,17 @@ function outsetBox({ x1, y1, x2, y2 }, amount) {
   return { x1: x1 - amount, y1: y1 - amount, x2: x2 + amount, y2: y2 + amount };
 }
 
-function textBoxGeometry(item, ink, scale) {
+function textBoxGeometry(item, inkBounds, scale) {
   const { x, y } = item;
   const border = (item.boxBorderWidth ?? textBoxDefaults.borderWidth) * scale;
   const outer = (item.boxOuterWidth ?? textBoxDefaults.outerWidth) * scale;
   const gap = (item.boxOuterGap ?? textBoxDefaults.outerGap) * scale;
   const paddingX = (item.boxPaddingX ?? textBoxDefaults.paddingX) * scale;
   const paddingY = (item.boxPaddingY ?? textBoxDefaults.paddingY) * scale;
-  const halfWidth = Math.max((item.boxWidth ?? textBoxDefaults.width) * scale / 2, (ink ? ink.box.x2 - x : 0) + paddingX + border);
-  const halfHeight = Math.max((item.boxHeight ?? textBoxDefaults.height) * scale / 2, (ink ? ink.box.y2 - y : 0) + paddingY + border);
+  const inkHalfWidth = inkBounds ? Math.max(x - inkBounds.x1, inkBounds.x2 - x) : 0;
+  const inkHalfHeight = inkBounds ? Math.max(y - inkBounds.y1, inkBounds.y2 - y) : 0;
+  const halfWidth = Math.max((item.boxWidth ?? textBoxDefaults.width) * scale / 2, inkHalfWidth + paddingX + border);
+  const halfHeight = Math.max((item.boxHeight ?? textBoxDefaults.height) * scale / 2, inkHalfHeight + paddingY + border);
   const bounds = { x1: x - halfWidth, y1: y - halfHeight, x2: x + halfWidth, y2: y + halfHeight };
   return { bounds, border, outer, gap };
 }
@@ -116,7 +124,7 @@ function expresswayGeometry(item, japanese, latin, scale, missing) {
     const ink = line(name ? japanese : latin, value, style.x, style.y, profile.height * partScale, name ? "国" : "H",
       { centered: true, mixedLatin: name ? latin : undefined, placeName: name, spacing: item.spacing });
     missing(value, char => name && !alphanumeric.test(char) ? japanese : latin).forEach(char => unsupported.add(char));
-    const box = textBoxGeometry(style, ink, partScale);
+    const box = textBoxGeometry(style, ink?.box, partScale);
     return [key, { style, ink, box, rounded: (profile.rounded ?? 0) * partScale }];
   }));
   const inkWidth = key => parts[key].ink ? (parts[key].ink.box.x2 - parts[key].ink.box.x1) * 50 / (item.badgeParts?.[key]?.size ?? 100) : 0;
@@ -141,6 +149,20 @@ function insidePolygon(x, y, points) {
 
 function routeGeometry(item, latin) {
   const { x, y, dx, dy, route, number, size } = item;
+  const drawing = route === "national" && dimensionedRoutes[item.routeDrawing];
+  if (drawing) {
+    const [cx, cy] = drawing.center;
+    const { stroke } = drawing;
+    const { d, points } = drawContours([drawing.shield], ([px, py]) => [px + x - cx, py + y - cy]);
+    const bounds = outsetBox({
+      x1: Math.min(...points.map(p => p[0])), x2: Math.max(...points.map(p => p[0])),
+      y1: Math.min(...points.map(p => p[1])), y2: Math.max(...points.map(p => p[1])),
+    }, stroke);
+    const ink = line(latin, number, x, drawing.digitCenterY + y - cy, drawing.digitHeight * size / 100, "0",
+      { centered: true, maxWidth: (bounds.x2 - bounds.x1) * 0.74 });
+    return { bounds, lines: ink ? [ink] : [], shield: { d, stroke, points: points.map(([px, py]) => [px + dx, py + dy]), padding: stroke },
+      visible: true, unsupported: [] };
+  }
   const shield = shields[route];
   const [cx, cy] = shield.center;
   const left = x - cx * shieldScale;
@@ -188,13 +210,35 @@ function routeGeometry(item, latin) {
   };
 }
 
-function baseGeometryFor(item, japanese, latin, linkedBridgeSpan) {
+function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont) {
   const { kind, x, y, dx, dy, size, place = "", roman = "" } = item;
   if (kind === "route") {
     const geometry = routeGeometry(item, latin);
     return { ...geometry, box: moved(geometry.bounds, dx, dy) };
   }
   const scale = size / 100;
+  if (Object.hasOwn(pictogramPaths, kind)) {
+    const transform = ([px, py]) => [x + (px - 150) * scale, y + (py - 150) * scale];
+    const source = dimensionedPictograms[kind];
+    const { d, points } = drawContours(source ? [source.tile] : pictogramPaths[kind], transform);
+    const bounds = { x1: Math.min(...points.map(p => p[0])), y1: Math.min(...points.map(p => p[1])),
+      x2: Math.max(...points.map(p => p[0])), y2: Math.max(...points.map(p => p[1])) };
+    const colors = kind === "roadside" ? [board.white, board.blue] : [board.blue, board.white];
+    const lines = source ? [{ path: d, fill: colors[0] },
+      { path: drawContours(source.figure, transform).d, fill: colors[1] }] : [{ path: d }];
+    return { lines, bounds, box: moved(bounds, dx, dy), visible: true, unsupported: [], evenOdd: true };
+  }
+  if (kind === "enclosure") {
+    const textBox = textBoxGeometry(item, null, scale);
+    const bounds = textBoxBounds(textBox);
+    return { lines: [], bounds, box: moved(bounds, dx, dy), unsupported: [], visible: true, textBox };
+  }
+  if (kind === "specimen") {
+    const width = item.imageWidth * scale, height = item.imageHeight * scale;
+    const bounds = { x1: x - width / 2, x2: x + width / 2, y1: y - height / 2, y2: y + height / 2 };
+    return { lines: [], bounds, box: moved(bounds, dx, dy), unsupported: [], visible: true,
+      image: { x: bounds.x1, y: bounds.y1, width, height, href: item.image } };
+  }
   if (kind === "bridge") {
     const length = linkedBridgeSpan === undefined ? (item.bridgeLength ?? bridgeDefaults.length) * scale
       : linkedBridgeSpan / (item.figureScale ?? 1);
@@ -215,17 +259,43 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan) {
     const face = faceFor(char);
     return face && !face.charToGlyphIndex(char);
   });
-  if (isSingleLineText(kind)) {
-    const value = place.trim();
-    const latinOnly = /^[\x20-\x7e]+$/.test(value) && alphanumeric.test(value);
-    const ink = line(latinOnly ? latin : japanese, value, x, y, 150 * scale, latinOnly ? "H" : "国",
-      { mixedLatin: latinOnly ? undefined : latin, centered: true, width: (item.widthScale ?? 100) / 100 });
-    const textBox = kind === "textbox" ? textBoxGeometry(item, ink, scale) : null;
+  if (isPlainTextFigure(kind)) {
+    const rows = place.split(/\r\n?|\n/);
+    const values = kind === "textbox" ? rows : [rows.join(" ")];
+    const height = 150 * scale, rowStep = height * 1.4;
+    const unsupported = new Set();
+    const lines = [], boxes = [];
+    values.forEach((row, index) => {
+      const value = row.trim();
+      const center = y + (index - (values.length - 1) / 2) * rowStep;
+      const latinOnly = /^[\x20-\x7e]+$/.test(value) && alphanumeric.test(value);
+      const metricDistance = kind === "label" && item.distanceUnitRight && /^(\d+(?:[.,]\d+)?)\s*(km)$/i.exec(value);
+      if (metricDistance) {
+        const width = (item.widthScale ?? 100) / 100;
+        const unitHeight = height * (item.distanceUnitScale ?? 0.5);
+        const unit = line(latin, metricDistance[2], x, center + (height - unitHeight) / 2, unitHeight, "H",
+          { centered: true, rightAligned: true, width });
+        const digits = unit && line((item.distanceDigits !== false && distanceFont) || latin, metricDistance[1],
+          unit.box.x1 - 0.1 * height * width, center, height, "0", { centered: true, rightAligned: true, width });
+        const parts = [digits, unit].filter(Boolean);
+        lines.push(...parts);
+        boxes.push(...parts.map(part => part.box));
+        missing(value, () => latin).forEach(char => unsupported.add(char));
+        return;
+      }
+      const ink = line(latinOnly ? latin : japanese, value, x, center, height, latinOnly ? "H" : "国",
+        { mixedLatin: latinOnly ? undefined : latin, digitFace: item.distanceDigits && !meterDistance.test(value) ? distanceFont : null,
+          centered: true, width: (item.widthScale ?? 100) / 100 });
+      if (ink) { lines.push(ink); boxes.push(ink.box); }
+      else if (values.length > 1) boxes.push({ x1: x, x2: x, y1: center - height / 2, y2: center + height / 2 });
+      missing(value, char => latinOnly || alphanumeric.test(char) ? latin : japanese).forEach(char => unsupported.add(char));
+    });
+    const inkBounds = combine(boxes);
+    const textBox = kind === "textbox" ? textBoxGeometry(item, inkBounds, scale) : null;
     const bounds = textBox ? textBoxBounds(textBox)
-      : ink?.box ?? { x1: x - 85 * scale, y1: y - 75 * scale, x2: x + 85 * scale, y2: y + 75 * scale };
-    const unsupported = [...new Set(missing(value, char => latinOnly || alphanumeric.test(char) ? latin : japanese))];
-    const visible = Boolean(ink || (textBox && (item.boxFillMode !== "transparent" || textBox.border || textBox.outer)));
-    return { lines: ink ? [ink] : [], bounds, box: moved(bounds, dx, dy), unsupported, visible, textBox };
+      : inkBounds ?? { x1: x - 85 * scale, y1: y - 75 * scale, x2: x + 85 * scale, y2: y + 75 * scale };
+    const visible = Boolean(lines.length || (textBox && (item.boxFillMode !== "transparent" || textBox.border || textBox.outer)));
+    return { lines, bounds, box: moved(bounds, dx, dy), unsupported: [...unsupported], visible, textBox };
   }
   if (kind === "expressway") return expresswayGeometry(item, japanese, latin, scale, missing);
   const unsupported = [...new Set([
@@ -235,6 +305,40 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan) {
   ])];
   if (kind === "roadname") {
     const tips = item.roadTips ?? "both";
+    const exact = dimensionedRoadnames[item.roadnameDrawing];
+    if (exact) {
+      const vertical = item.roadnameDrawing === "119-c";
+      const width = (item.roadLength ?? (vertical ? exact.height : exact.width) / (exact.height / 195)) * scale;
+      const height = 195 * scale;
+      const mid = y - Math.round(62.5 * scale);
+      const bounds = { x1: x - width / 2, x2: x + width / 2, y1: mid - height / 2, y2: mid + height / 2 };
+      const map = ([px, py]) => vertical
+        ? [bounds.x1 + py * width / exact.height, bounds.y2 - px * height / exact.width]
+        : [bounds.x1 + px * width / exact.width, bounds.y1 + py * height / exact.height];
+      const paths = exact.paths.map(commands => contourPath(commands, map));
+      const h = height / (vertical ? exact.width : exact.height);
+      const lines = [];
+      if (exact.stroke) {
+        lines.push(line(japanese, place, x, mid, 180 * h, "国",
+          { centered: true, mixedLatin: latin, placeName: true, spacing: item.spacing, maxWidth: width * 0.75 }));
+      } else if (vertical) {
+        const chars = [...place].filter(char => !/\s/u.test(char));
+        const step = Math.min(130 * width / 800, 490 * width / 800 / Math.max(1, chars.length - 1));
+        chars.forEach((char, i) => {
+          const charX = x + (i - (chars.length - 1) / 2) * step;
+          const ink = line(japanese, char, charX, mid, 100 * h, "国", { centered: true, mixedLatin: latin });
+          if (ink) lines.push({ ...ink, transform: `rotate(-90 ${charX} ${mid})` });
+        });
+      } else {
+        const textWidth = width * 490 / 800;
+        const nameX = x - (item.roadnameDrawing === "119-a" ? width * 35 / 800 : 0);
+        lines.push(line(japanese, place, nameX, bounds.y1 + 40 * h, 100 * h, "国",
+          { fromTop: true, mixedLatin: latin, placeName: true, spacing: item.spacing, maxWidth: textWidth }));
+        lines.push(line(latin, roman, nameX, bounds.y1 + 150 * h, 50 * h, "H", { fromTop: true, maxWidth: textWidth }));
+      }
+      return { lines: lines.filter(Boolean), bounds, box: moved(bounds, dx, dy), unsupported, visible: true,
+        badge: { kind, bounds, tips, scale, minimumWidth: height * 0.8, exactPaths: paths, layoutRim: (exact.stroke ?? 0) * h } };
+    }
     const panel = roadNamePanel(scale, tips, item.roadFlatMargin ?? defaultRoadFlatMargin);
     const name = line(japanese, place, x + panel.textShift, y - 8 * scale, 118 * scale, "国",
       { mixedLatin: latin, placeName: true, spacing: item.spacing });
@@ -243,21 +347,29 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan) {
     const defaultHalfWidth = Math.max(310 * scale, nameWidth / 2 + 105 * scale);
     const halfWidth = Math.max(minimumWidth, item.roadLength ? item.roadLength * scale / 2 : defaultHalfWidth);
     const bounds = { x1: x - halfWidth, y1: y - 160 * scale, x2: x + halfWidth, y2: y + 35 * scale };
+    const source = drawingRoadnames[item.roadnameDrawing];
+    const drawing = source && drawnRoadname(source, bounds, tips, panel.flatInset - panel.rim);
     return { lines: name ? [name] : [], bounds, box: moved(bounds, dx, dy), unsupported, visible: true,
-      badge: { kind, x, y, scale, bounds, minimumWidth, tips, panel } };
+      badge: { kind, x, y, scale, bounds, minimumWidth, tips, panel, drawing } };
   }
-  const placeLine = line(japanese, place, x, y, 300 * scale, "国",
-    { mixedLatin: latin, placeName: true, spacing: item.spacing, width: (item.japaneseWidthScale ?? 100) / 100 });
+  const placeLine = line(japanese, place, x, y, guidanceTextHeight * scale, "国",
+    { mixedLatin: latin, placeName: true, spacing: item.spacing, width: (item.japaneseWidthScale ?? 100) / 100,
+      fromTop: Boolean(item.landmarkWidth), maxWidth: item.landmarkWidth ?? Infinity });
   const gap = (item.lineGap ?? defaultLineGap) * scale;
   const romanWidth = (item.romanWidthScale ?? 100) / 100;
-  const romanLine = kind === "distance" ? line(latin, roman, x, y, 155 * scale, "0")
-    : placeLine ? line(latin, roman, x, placeLine.box.y2 + gap, 150 * scale, "H", { fromTop: true, width: romanWidth })
-      : line(latin, roman, x, y + (defaultLineGap + 150) * scale, 150 * scale, "H", { width: romanWidth });
+  const romanHeight = guidanceTextHeight / 2;
+  const romanLine = kind === "distance" ? line(latin, roman, x, y, 155 * scale, "0", {
+    digitFace: item.distanceDigits === false || meterDistance.test(roman) ? null : distanceFont,
+  })
+    : placeLine ? line(latin, roman, x, placeLine.box.y2 + gap, romanHeight * scale, "H", {
+      fromTop: true, width: romanWidth, maxWidth: placeLine.box.x2 - placeLine.box.x1,
+    })
+      : line(latin, roman, x, y + (defaultLineGap + romanHeight) * scale, romanHeight * scale, "H", { width: romanWidth });
   const lines = [placeLine, romanLine].filter(Boolean);
   const rawBounds = combine(lines.map(item => item.box)) ?? { x1: x - 85, y1: y - 80, x2: x + 85, y2: y + 80 };
   const widthScale = item.widthScale / 100 || 1;
   const bounds = { ...rawBounds, x1: x + (rawBounds.x1 - x) * widthScale, x2: x + (rawBounds.x2 - x) * widthScale };
-  return { lines, bounds, box: moved(bounds, dx, dy), unsupported, visible: lines.length > 0,
+  return { lines, bounds, box: moved(bounds, dx, dy), unsupported, visible: lines.length > 0, romanWidthLimited: romanLine?.widthLimited,
     textTransform: widthScale === 1 ? null : `translate(${x} 0) scale(${widthScale} 1) translate(${-x} 0)` };
 }
 
@@ -280,6 +392,38 @@ function roadNameOutline({ x1, x2, y1, y2 }, tips, inset, shoulder, tipInset, fl
   return [...left, ...right, [x1 + (tips === "right" ? flatInset : shoulder), bottom]];
 }
 
+function drawnRoadname(source, { x1, x2, y1, y2 }, tips, flatMargin) {
+  const rim = shieldBorderWidth * (y2 - y1) / 300;
+  const innerWidth = x2 - x1 - 2 * rim;
+  const verticalScale = (y2 - y1 - 2 * rim) / (source.bottom - source.top);
+  const shoulderScale = Math.min(verticalScale, innerWidth * 0.4 /
+    (source.leftShoulder - source.left + source.right - source.rightShoulder));
+  const left = x1 + rim, right = x2 - rim;
+  const leftShoulder = left + (source.leftShoulder - source.left) * shoulderScale;
+  const rightShoulder = right - (source.right - source.rightShoulder) * shoulderScale;
+  const transform = ([x, y]) => {
+    let px = leftShoulder + (x - source.leftShoulder) * (rightShoulder - leftShoulder) /
+      (source.rightShoulder - source.leftShoulder);
+    if (x < source.leftShoulder) px = left + (x - source.left) * shoulderScale;
+    if (x > source.rightShoulder) px = right + (x - source.right) * shoulderScale;
+    return [px, y1 + rim + (y - source.top) * verticalScale];
+  };
+  const paths = source.paths.map((commands, index) => {
+    if (tips === "both") return contourPath(commands, transform);
+    const isInner = index === 1;
+    const [flatTop, flatBottom] = [commands[6].at(-1), commands[0][2]].map(y => transform([source.left, y])[1]);
+    const inset = isInner ? Math.min(innerWidth * 0.4, rim + flatMargin) : 0;
+    if (tips === "right") {
+      const x = left + inset;
+      return `M${x} ${flatBottom} L${x} ${flatTop} L${transform(commands[7].slice(-2)).join(" ")} `
+        + contourPath(commands.slice(8, 14), transform) + " Z";
+    }
+    const x = right - inset;
+    return contourPath(commands.slice(0, 7), transform) + ` L${x} ${flatTop} L${x} ${flatBottom} Z`;
+  });
+  return { paths, rim };
+}
+
 function insetOutline(points, distance) {
   const normals = points.map(([x, y], index) => {
     const next = points[(index + 1) % points.length];
@@ -294,8 +438,8 @@ function insetOutline(points, distance) {
   });
 }
 
-export function geometryFor(item, japanese, latin, linkedBridgeSpan) {
-  const geometry = baseGeometryFor(item, japanese, latin, linkedBridgeSpan);
+export function geometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont) {
+  const geometry = baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont);
   const { x, y, dx, dy, figureScale: scale = 1 } = item;
   if (geometry.expressway) {
     const world = ({ x1, y1, x2, y2 }) => ({ x1: x + (x1 - x) * scale + dx, x2: x + (x2 - x) * scale + dx,
@@ -360,7 +504,9 @@ function roundedContains(box, height, inset, radius, width = board.width) {
 }
 
 export function onBoard(box, height, width = board.width) {
-  return roundedContains(box, height, 0, 0, width);
+  // A rotation of exactly 90° can leave a floating-point residue at the edges.
+  const epsilon = 1e-7;
+  return box.x1 >= -epsilon && box.y1 >= -epsilon && box.x2 <= width + epsilon && box.y2 <= height + epsilon;
 }
 
 export function constrain(bounds, height, dx, dy, width = board.width) {
@@ -420,7 +566,8 @@ export function warningsFor(key, template, elements, frame) {
   const halfStroke = (frame.strokeWidth ?? 0) / 2;
   const others = Object.entries(elements).filter(([other, element]) => other !== key && element.visible);
   if (!onBoard(box, template.height, template.width)) warnings.push("板面からはみ出しています。");
-  if (!roundedContains(box, template.height, frame.inset + halfStroke, Math.max(0, frame.radius - halfStroke), template.width)) {
+  if (!template.transparent &&
+      !roundedContains(box, template.height, frame.inset + halfStroke, Math.max(0, frame.radius - halfStroke), template.width)) {
     warnings.push("縁線に接しているか、外側にあります。");
   }
   if (!shield && template.arrows.some((points, index) => !template.hiddenArrows?.[index] &&
@@ -468,7 +615,7 @@ function roadJointPaths(template, items, elements, order) {
   const caps = items.flatMap(item => (elements[item.id].roadCaps || []).map(cap => ({ ...cap, layer: order?.get(item.id) })));
   template.arrows.forEach((points, index) => {
     const spec = template.arrowSpecs?.[index];
-    if (!spec || spec.roadStyle === "striped" || template.hiddenArrows?.[index]) return;
+    if (!spec || spec.landmarkArrow || spec.roadStyle === "striped" || template.hiddenArrows?.[index]) return;
     const overpass = spec.roadStyle === "overpass" ? index : -1;
     const addCap = ([a, b], outward) => caps.push({ ...roadCap([points[a], points[b]], outward, overpass), layer: order?.get(`arrow-${index}`) });
     if (spec.tailIndices && spec.roadArrows !== "start" && spec.roadArrows !== "both") {
@@ -503,6 +650,7 @@ function roadJointPaths(template, items, elements, order) {
 function roadPaintOrder(template, includeHidden = false) {
   const ordinary = [], striped = [], overpasses = [];
   template.arrows.forEach((_, index) => {
+    if (template.arrowSpecs?.[index]?.replacement) return;
     if (includeHidden ? template.deletedArrows?.[index] : template.hiddenArrows?.[index]) return;
     const style = template.arrowSpecs?.[index]?.roadStyle;
     const group = style === "overpass" ? overpasses : style === "striped" ? striped : ordinary;
@@ -562,15 +710,16 @@ function textBoxArt(item, { bounds, border, outer, gap }, blue, white, radius = 
   return outer ? [rectangle(outer + gap, "none", item.boxOuterColor ?? white, outer), inner] : [inner];
 }
 
-export function drawSign(template, items, elements, frame = frames.line) {
+export function drawSign(template, items, elements, frame = frames.line, idPrefix = "") {
   const { height, width = board.width, blue = board.blue } = template;
-  const { white } = board;
+  const white = /^#fff(?:fff)?$/i.test(blue) ? board.blue : board.white;
   const { inset, radius, strokeWidth = 0, whiteOutside = false } = frame;
-  const clip = svgNode("clipPath", { id: "board-clip" }, [
-    svgNode("rect", { width, height }),
+  const clipId = `${idPrefix}board-clip`;
+  const clip = svgNode("clipPath", { id: clipId }, [
+    svgNode("rect", { width, height, rx: template.capsuleModule ? height / 2 : 0 }),
   ]);
   const shapeNodes = Object.fromEntries(Object.entries(shields).map(([key, shield]) => [
-    key, svgNode("g", { id: `shield-${key}` }, [
+    key, svgNode("g", { id: `${idPrefix}shield-${key}` }, [
       svgNode("path", {
         d: shield.path, fill: blue, stroke: blue,
         "stroke-width": (shieldBorderWidth + 2 * shieldClearance) / shieldScale,
@@ -586,12 +735,24 @@ export function drawSign(template, items, elements, frame = frames.line) {
   const [ordinary] = roadPaintOrder(template);
   const order = signLayerOrder(template, items);
   const itemById = new Map(items.map(item => [item.id, item]));
-  const painted = svgNode("g", { "clip-path": "url(#board-clip)", fill: white }, [
-    svgNode("rect", { width, height, fill: whiteOutside ? white : blue }),
-    svgNode("rect", whiteOutside
+  const painted = svgNode("g", { "clip-path": `url(#${clipId})`, fill: white }, template.transparent ? [] : [
+    svgNode("rect", { width, height, fill: !template.capsuleModule && whiteOutside ? white : blue }),
+    template.capsuleModule ? svgNode("rect", {
+      x: 0.125 * template.capsuleModule, y: 0.125 * template.capsuleModule,
+      width: width - 0.25 * template.capsuleModule, height: height - 0.25 * template.capsuleModule,
+      rx: height / 2 - 0.125 * template.capsuleModule, fill: "none",
+      stroke: white, "stroke-width": 0.05 * template.capsuleModule,
+    }) : whiteOutside && template.innerFrame && width === template.drawingWidth && height === template.drawingHeight
+      ? svgNode("path", { d: contourPath(template.innerFrame), fill: blue })
+      : svgNode("rect", whiteOutside
       ? { ...frameRect, fill: blue }
       : { ...frameRect, fill: "none", stroke: white, "stroke-width": strokeWidth }),
   ]);
+  if (template.plateArtwork) {
+    const colors = [white, blue, template.plateColor];
+    painted.append(...template.plateArtwork.map((commands, index) =>
+      svgNode("path", { d: contourPath(commands), fill: colors[index] })));
+  }
   const customOrder = template.layerOrder?.length ? new Map(order.map((id, i) => [id, i])) : null;
   const joints = roadJointPaths(template, items.filter(item => !item.hidden), elements, customOrder);
   const coverRoadJoints = layer => {
@@ -606,8 +767,13 @@ export function drawSign(template, items, elements, frame = frames.line) {
       const index = Number(id.slice(6));
       if (template.hiddenArrows?.[index]) continue;
       const points = template.arrows[index], spec = template.arrowSpecs?.[index];
-      const art = spec?.roadStyle ? specialRoadArt(points, spec, blue, white)
+      const contour = spec?.contourPaths && (spec.arrowDrawing ?? drawContours(spec.contourPaths));
+      const art = contour ? svgNode("path", { d: contour.d, fill: spec.contourColor === "blue" ? blue : white, "fill-rule": "evenodd" })
+        : spec?.roadStyle ? specialRoadArt(points, spec, blue, white)
         : spec?.arrowDrawing ? svgNode("path", { d: spec.arrowDrawing.d })
+        : spec?.layoutOutline ? svgNode("path", { d: contourPath(spec.layoutOutline) })
+        : spec?.outline ? svgNode("path", { d: contourPath(spec.outline) })
+        : spec?.circular ? svgNode("path", { d: arcRoadOutline(spec.circular, "none").d })
         : spec?.curved ? svgNode("path", { d: curvedRoadPath(points) })
         : svgNode("polygon", { points: points.map(point => point.join(",")).join(" ") });
       painted.append(art);
@@ -616,14 +782,15 @@ export function drawSign(template, items, elements, frame = frames.line) {
       else if (spec?.roadStyle === "overpass") coverRoadJoints(index);
       continue;
     }
-    const { lines, shield, badge, bridge, textBox, expressway, visible, textTransform, noEntryTransform, figureTransform = "" } = elements[item.id];
+    const { lines, shield, badge, bridge, textBox, expressway, image, visible, textTransform, noEntryTransform, figureTransform = "" } = elements[item.id];
     if (item.hidden || !visible) continue;
     const group = svgNode("g", { transform: `translate(${item.dx} ${item.dy})${figureTransform}` });
+    if (image) group.append(svgNode("image", image));
     if (bridge) group.append(bridgeArt(bridge, blue, white));
     if (textBox) group.append(...textBoxArt(item, textBox, blue, white));
     if (expressway) {
       const { bounds, interior, stroke, parts } = expressway;
-      const id = `expressway-clip-${item.id}`;
+      const id = `${idPrefix}expressway-clip-${item.id}`;
       const green = expresswayPanel.color;
       defs.append(svgNode("clipPath", { id }, [svgNode("rect", rectDimensions(interior))]));
       group.append(svgNode("rect", { ...rectDimensions(outsetBox(bounds, -stroke / 2)), fill: green, stroke: white, "stroke-width": stroke }));
@@ -640,12 +807,28 @@ export function drawSign(template, items, elements, frame = frames.line) {
         svgNode("rect", { x: 10, y: 40, width: 80, height: 20, fill: "#ffffff" }),
       ]));
     }
-    if (shield) {
+    if (shield?.d) {
+      group.append(svgNode("path", { d: shield.d, fill: blue, stroke: white, "stroke-width": 2 * shield.stroke, "paint-order": "stroke fill" }));
+    } else if (shield) {
       const use = svgNode("use", { transform: shield.transform });
-      use.setAttributeNS(xlink, "xlink:href", `#shield-${item.route}`);
+      use.setAttributeNS(xlink, "xlink:href", `#${idPrefix}shield-${item.route}`);
       group.append(use);
     }
-    if (badge) {
+    if (badge?.exactPaths) {
+      if (badge.layoutRim) {
+        const [outside, inside] = badge.exactPaths;
+        group.append(svgNode("path", { d: outside, fill: blue, stroke: white, "stroke-width": 2 * badge.layoutRim, "paint-order": "stroke fill" }),
+          svgNode("path", { d: inside, fill: white }));
+      } else {
+        group.append(...badge.exactPaths.map((d, index) => svgNode("path", { d, fill: index === 1 ? blue : white })));
+      }
+    } else if (badge?.drawing) {
+      const { paths: [outside, inside], rim } = badge.drawing;
+      group.append(
+        svgNode("path", { d: outside, fill: blue, stroke: white, "stroke-width": 2 * rim, "paint-order": "stroke fill" }),
+        svgNode("path", { d: inside, fill: white }),
+      );
+    } else if (badge) {
       const { bounds: b, panel: { rim, inset, shoulder, tipInset, flatInset }, tips } = badge;
       const outer = roadNameOutline(b, tips, 0, (b.y2 - b.y1) * 0.285, 0);
       const polygon = (fill, points) => svgNode("polygon", { fill, points: points.map(point => point.join(",")).join(" ") });
@@ -653,7 +836,8 @@ export function drawSign(template, items, elements, frame = frames.line) {
         polygon(white, roadNameOutline(b, tips, inset, shoulder, tipInset, flatInset)));
     }
     const textColor = textBox ? item.boxTextColor ?? white : badge?.kind === "roadname" ? blue : white;
-    const paths = lines.map(({ path }) => svgNode("path", { d: path, fill: textColor }));
+    const paths = lines.map(({ path, transform, fill }) => svgNode("path", { d: path, fill: fill ?? textColor, ...(transform ? { transform } : {}),
+      "fill-rule": elements[item.id].evenOdd ? "evenodd" : "nonzero" }));
     if (textTransform) group.append(svgNode("g", { transform: textTransform }, paths));
     else group.append(...paths);
     painted.append(group);

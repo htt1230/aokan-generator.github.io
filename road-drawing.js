@@ -1,3 +1,5 @@
+import { referenceRoadCap, roadArrowTrim } from "./arrow-head.js";
+
 export const defaultRoadWidth = 120;
 export const maxEndRetraction = span => span - Math.min(span / 2, 1e-6);
 export const roadArrowModes = ["none", "start", "end", "both"];
@@ -175,7 +177,7 @@ export function straightRoadJoin([first, second], width, height) {
   const rays = outer.map(point => direction(joint, point));
   const halfAngle = Math.acos(Math.max(-1, Math.min(1, dot(...rays)))) / 2;
   const tangent = Math.tan(halfAngle);
-  const minRadius = Math.ceil(Math.min(first.width, second.width) / 1.9);
+  const minRadius = Math.ceil(Math.max(first.width, second.width) / 1.9);
   const maxRadius = Math.floor((Math.min(...lengths) - 1) * tangent);
   return { joint, outer, ends, rays, tangent, halfAngle, minRadius, maxRadius };
 }
@@ -446,18 +448,16 @@ export function arcRoadOutline(circle, mode) {
   }
   const startArrow = mode === "start" || mode === "both", endArrow = mode === "end" || mode === "both";
   const length = arcRoadLength(circle);
-  const trim = Math.min(width * 2, length * 0.36);
+  const trim = roadArrowTrim(width, length);
   const from = startArrow ? trim : 0, to = length - (endArrow ? trim : 0);
-  const shoulder = Math.min(width * 1.125, radius * 0.98);
   const at = (r, along) => arcRoadPoint(circle, r, along);
-  const endPoints = endArrow ? [at(radius + shoulder, to), at(radius, length), at(radius - shoulder, to)] : [];
-  const startPoints = startArrow ? [at(radius - shoulder, from), at(radius, 0), at(radius + shoulder, from)] : [];
+  const endCap = endArrow ? referenceRoadCap(at(outer, to), at(radius, length), at(inner, to)) : null;
+  const startCap = startArrow ? referenceRoadCap(at(inner, from), at(radius, 0), at(outer, from)) : null;
   const outside = arcRoadSide(circle, outer, from, to);
   const inside = arcRoadSide(circle, inner, to, from);
-  const lines = points => points.map(vertex => `L ${vertex.join(" ")}`).join(" ");
   return {
-    points: [...outside.points, ...endPoints, ...inside.points, ...startPoints],
-    d: `M ${outside.points[0].join(" ")} ${outside.d} ${lines([...endPoints, inside.points[0]])} ${inside.d} ${lines(startPoints)} Z`,
+    points: [...outside.points, ...(endCap?.points ?? []), ...inside.points, ...(startCap?.points ?? [])],
+    d: `M ${outside.points[0].join(" ")} ${outside.d} ${endCap?.d ?? ""} L ${inside.points[0].join(" ")} ${inside.d} ${startCap?.d ?? ""} Z`,
   };
 }
 
@@ -551,7 +551,7 @@ export function roadArrowOutline(points, mode, curved) {
   const length = lengths.at(-1);
   if (length <= 0) return null;
   const firstArrow = mode === "start" || mode === "both", lastArrow = mode === "end" || mode === "both";
-  const depth = (a, b) => Math.min(distance(a, b) * 2, length * 0.36);
+  const depth = (a, b) => roadArrowTrim(distance(a, b), length);
   const from = firstArrow ? depth(left[0], right[0]) : 0;
   const to = length - (lastArrow ? depth(left.at(-1), right.at(-1)) : 0);
   const cut = (edge, at) => {
@@ -563,15 +563,9 @@ export function roadArrowOutline(points, mode, curved) {
   };
   const section = edge => [cut(edge, from), ...edge.filter((_, i) => lengths[i] > from && lengths[i] < to), cut(edge, to)];
   const a = section(left), b = section(right).reverse();
-  const head = (first, tip, last) => {
-    const center = midpoint(first, last);
-    return [first.map((value, i) => center[i] + (value - center[i]) * 2.25),
-      tip, last.map((value, i) => center[i] + (value - center[i]) * 2.25)];
-  };
-  const start = firstArrow ? head(b.at(-1), centers[0], a[0]) : [];
-  const end = lastArrow ? head(a.at(-1), centers.at(-1), b[0]) : [];
-  const lines = (...vertices) => vertices.map(point => `L ${point.join(" ")}`).join(" ");
-  return { points: [...a, ...end, ...b, ...start],
-    d: `M ${a[0].join(" ")} ${outlineEdge(a, curved)} ${lines(a.at(-1), ...end, b[0])} `
-      + `${outlineEdge(b, curved)} ${lines(b.at(-1), ...start)} Z` };
+  const start = firstArrow ? referenceRoadCap(b.at(-1), centers[0], a[0]) : null;
+  const end = lastArrow ? referenceRoadCap(a.at(-1), centers.at(-1), b[0]) : null;
+  return { points: [...a, ...(end?.points ?? []), ...b, ...(start?.points ?? [])],
+    d: `M ${a[0].join(" ")} ${outlineEdge(a, curved)} ${end?.d ?? ""} L ${b[0].join(" ")} `
+      + `${outlineEdge(b, curved)} ${start?.d ?? ""} Z` };
 }
