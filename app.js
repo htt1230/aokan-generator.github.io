@@ -1,7 +1,8 @@
-import { arrowLabels, arrowPart, board, boardBlues, bridgeDefaults, customArrow, defaultArrowheadFactor, defaultBoardBlue, defaultLineGap, defaultRoadFlatMargin, expresswayPanel, frames, guidanceTextHeight, guidanceTextPresets, isPlainTextFigure, junctions, landmarkArrowPart, ringPoints, roundaboutDefaults, templates, textBoxDefaults, pictogramPaths } from "./templates.js";
+import { arrowLabels, arrowPart, board, boardBlues, bridgeDefaults, customArrow, defaultArrowheadFactor, defaultBoardBlue, defaultLineGap, defaultRoadFlatMargin, directionLayoutDefaults, expresswayPanel, frames, guidanceTextHeight, guidanceTextPresets, isPlainTextFigure, junctions, landmarkArrowPart, landmarkPanelDefault, ringPoints, roundaboutDefaults, templates, textBoxDefaults, pictogramPaths } from "./templates.js";
 import { arrowAnchors, arrowEnds, arrowSnapGuides, boxAnchors, snapArrow } from "./arrow-snap.js";
 import { latinFontNames, layoutKey, minFigureScale, newItem, normalizeNumber, normalizeSize, normalizeTextWidth, restoreEditor, sizeLimits, starterItems, storageKey, templateFor, templateJunction } from "./editor-state.js";
 import { constrain, drawSign, geometryFor, onBoard, ringPath, roadOverlaps, signLayerOrder, svgNode, usesLatinFont, warningsFor } from "./sign.js";
+import { cellText, plainText } from "./text-markup.js";
 import { arcRoadOutline, arcRoadPart, cornerRoadPart, defaultRoadWidth, joinedRoadParts, maxEndRetraction, recognizeRoadNetwork, roadArrowModes, roadArrowOutline, roadPart, roadWidth, straightRoadJoin } from "./road-drawing.js";
 import { setupReferenceImage } from "./reference-image.js";
 import { applyHelveticaSvg } from "./helvetica-font.js";
@@ -32,6 +33,7 @@ Object.assign(kindLabel, { train: "鉄道アイコン", bus: "バスアイコン
   tunnel: "トンネルアイコン", car: "車のアイコン", radio: "ラジオアイコン",
   phone: "非常電話アイコン", layby: "待避所アイコン", emergencyBay: "非常駐車帯アイコン" });
 const hasTextWidth = kind => kind === "text" || kind === "distance" || kind === "label";
+const hasJapaneseSpacing = kind => kind === "text" || kind === "roadname" || isPlainTextFigure(kind);
 const straightFigureKinds = { line: "直線道路", striped: "しま模様", overpass: "オーバーパス", bridge: "橋", arrow: "矢印" };
 const straightArrowKind = spec => spec?.line?.length === 2 ? spec.roadStyle ?? (spec.road ? "line" : "arrow") : null;
 const previousProject = readStored(storageKey);
@@ -127,8 +129,9 @@ function activeArrowLayout() {
 function currentTemplate() {
   const template = activeArrowLayout();
   const size = state.boardSizes[layoutKey(state.id, state.junction)] ?? {};
-  const width = template.plateArtwork ? template.width : boardExtent(size.width, template.width ?? board.width);
-  const height = template.plateArtwork ? template.height : boardExtent(size.height, template.height);
+  const fixedBoard = template.plateArtwork || template.roadnameBase;
+  const width = fixedBoard ? template.width : boardExtent(size.width, template.width ?? board.width);
+  const height = fixedBoard ? template.height : boardExtent(size.height, template.height);
   const lengths = state.arrowLengths[layoutKey(state.id, state.junction)] ?? {};
   const arrowPivots = [];
   const arrowSpecs = [...template.arrowSpecs];
@@ -154,7 +157,7 @@ function currentTemplate() {
     const headLengthFactor = arrowheadFactor(settings, "headLengthFactor", 0.01);
     const headWidthFactor = arrowheadFactor(settings, "headWidthFactor", 0);
     let ends = spec, circular = spec.circular;
-    const useLayoutOutline = spec.layoutOutline && !delta && !tail && lineWidth === arrowDefaultWidth(spec)
+    const useLayoutOutline = spec.layoutOutline && !delta && !tail && lineWidth === arrowDefaultWidth(spec) && roadArrows === "none"
       && headLengthFactor === defaultArrowheadFactor && headWidthFactor === defaultArrowheadFactor;
     if (circular && (delta || tail || lineWidth !== arrowDefaultWidth(spec))) {
       const part = arcRoadPart(spec.key, spec.line, lineWidth, circular.closed, tail, delta);
@@ -165,16 +168,17 @@ function currentTemplate() {
         headIndices: part.headIndices, tailIndices: part.tailIndices };
     } else if (spec.ringCenter && lineWidth !== arrowDefaultWidth(spec)) {
       points = ringPoints(...spec.ringCenter, lineWidth);
-    } else if (spec.road && spec.layoutOutline && !useLayoutOutline) {
-      const [start, finish] = spec.line;
-      ends = roadPart(spec.key, [start.map((v, i) => v + tail * spec.tail[i]),
-        finish.map((v, i) => v + delta * spec.head[i])], lineWidth, lineWidth);
+    } else if (spec.road && spec.layoutOutline && !circular && !useLayoutOutline) {
+      const line = [...spec.line];
+      line[0] = line[0].map((v, i) => v + tail * spec.tail[i]);
+      line[line.length - 1] = line.at(-1).map((v, i) => v + delta * spec.head[i]);
+      ends = roadPart(spec.key, line, lineWidth, lineWidth, spec.curved);
       points = ends.points;
     } else if (shaftArrow && (delta || tail || lineWidth !== arrowDefaultWidth(spec) || headLengthFactor !== defaultArrowheadFactor || headWidthFactor !== defaultArrowheadFactor)) {
       const line = [...spec.line];
       line[0] = line[0].map((value, i) => value + spec.tail[i] * tail);
       line[line.length - 1] = line.at(-1).map((value, i) => value + spec.head[i] * delta);
-      ends = spec.landmarkArrow ? landmarkArrowPart(spec.key, line, lineWidth)
+      ends = spec.landmarkArrow ? landmarkArrowPart(spec.key, line, lineWidth, spec.roadside)
         : arrowPart(spec.key, line, lineWidth, lineWidth, headLengthFactor, headWidthFactor);
       points = ends.points;
     } else if (spec.line && (lineWidth !== arrowDefaultWidth(spec) || roadArrows !== "none")) {
@@ -226,7 +230,7 @@ function currentTemplate() {
 const currentFrame = () => frames[state.frame];
 function currentItems() {
   const key = layoutKey(state.id, state.junction);
-  return state.layouts[key] ??= starterItems(currentTemplate());
+  return state.layouts[key] ??= starterItems(currentTemplate(), undefined, { randomPlaces: true });
 }
 const selectedItem = () => currentItems().find(item => item.id === state.selected);
 let font;
@@ -247,11 +251,11 @@ let zoom = 100;
 const history = { past: [], future: [], current: null, group: null, lastGroup: null };
 
 function snapshot() {
-  return { state: structuredClone(state), arial };
+  return { state: structuredClone(state), arial, reference: renderReference?.historyToken?.() ?? 0 };
 }
 
 function sameDocument(a, b) {
-  if (!a || !b || a.arial !== b.arial) return false;
+  if (!a || !b || a.arial !== b.arial || a.reference !== b.reference) return false;
   const { selected: ignoredA, ...documentA } = a.state;
   const { selected: ignoredB, ...documentB } = b.state;
   return JSON.stringify(documentA) === JSON.stringify(documentB);
@@ -299,6 +303,7 @@ function travelHistory(backward) {
   clearSelection();
   if (state.selected) selectedIds.add(state.selected);
   arial = target.arial;
+  renderReference?.restoreHistory?.(target.reference);
   history.group = null;
   history.lastGroup = null;
   resetBackup = null;
@@ -355,7 +360,10 @@ function showEditor(open) {
   byId("start-screen").hidden = open;
   byId("editor-workspace").hidden = !open;
   byId("editor-toolbar").hidden = !open;
-  if (open) svg.focus({ preventScroll: true });
+  if (open) {
+    render();
+    svg.focus({ preventScroll: true });
+  }
   else {
     renderStartProjects();
     byId("start-title").focus({ preventScroll: true });
@@ -452,9 +460,17 @@ function renderStartPreviews() {
 
 const svg = svgNode("svg", { tabindex: "0", "aria-label": "標識プレビュー" });
 controls.stage.append(svg);
-const renderReference = setupReferenceImage(svg);
-const removedStartPresets = new Set(["drawing-advance", "drawing-junction"]);
-const extraCards = Object.entries(templates).filter(([id, template]) => id.startsWith("drawing-") && !removedStartPresets.has(id) && !template.archived && !template.hideInStart).map(([id, template]) => {
+new ResizeObserver(() => {
+  if (!byId("editor-workspace").hidden && !drag) render();
+}).observe(svg);
+const renderReference = setupReferenceImage(svg, () => {
+  recordHistory();
+  persist();
+});
+const removedStartPresets = new Set(["drawing-advance", "drawing-junction", "drawing-advance-panel", "drawing-junction-panel"]);
+const selectableTemplates = new Map(Object.entries(templates).filter(([id, template]) =>
+  id.startsWith("drawing-") && !removedStartPresets.has(id) && !template.archived && !template.hideInStart));
+const extraCards = [...selectableTemplates].map(([id, template]) => {
   const card = document.createElement("button");
   card.type = "button";
   card.className = "start-card";
@@ -466,7 +482,10 @@ const extraCards = Object.entries(templates).filter(([id, template]) => id.start
   title.textContent = template.name;
   const detail = document.createElement("span");
   const extent = `${template.width.toLocaleString("ja-JP")} × ${template.height.toLocaleString("ja-JP")} mm`;
-  detail.textContent = `${template.code} · ${extent} · ${template.drawingPage ? `設計図 16-${template.drawingPage - 3}` : template.description}`;
+  detail.textContent = template.directionLayout ? `${template.code} · 設計図と板面寸法を選択`
+    : template.landmarkLayout ? "114-A · 行数と板面寸法を選択"
+    : template.distanceLayout ? "106-A · 行数と板面幅を選択"
+    : [template.code, extent, template.drawingPage ? `設計図 16-${template.drawingPage - 3}` : template.description].filter(Boolean).join(" · ");
   card.append(preview, title, detail);
   return card;
 });
@@ -514,13 +533,31 @@ for (const control of straightKindControls) {
   for (const [value, label] of Object.entries(straightFigureKinds)) control.add(new Option(label, value));
   control.addEventListener("change", () => changeStraightFigureKind(control.value));
 }
-for (const [key, { name, code, drawingPage, description, archived }] of Object.entries(templates)) {
+for (const [key, { name, code, drawingPage, description }] of selectableTemplates) {
   const source = drawingPage ? ` · 設計図 16-${drawingPage - 3}` : key.startsWith("drawing-") ? ` · ${description}` : "";
-  const option = new Option(`${name}（${code}）${source}`, key);
-  option.hidden = Boolean(archived);
-  controls.template.add(option);
+  controls.template.add(new Option(`${name}（${code}）${source}`, key));
 }
 for (let count = 2; count <= 12; count++) byId("landmark-count").add(new Option(`${count}文字`, String(count)));
+for (const [id, { distanceLayout }] of Object.entries(templates)) {
+  if (!id.startsWith("drawing-106-a-") || !distanceLayout || id === "drawing-106-a-b22") continue;
+  const { rows, width } = distanceLayout;
+  byId("distance-layout").add(new Option(`${rows}行・${width.toLocaleString("ja-JP")} mm`, id));
+}
+for (const [id, { landmarkLayout, width, height }] of Object.entries(templates)) {
+  if (!landmarkLayout) continue;
+  const { model, rows, counts } = landmarkLayout;
+  byId("landmark-layout").add(new Option(
+    `${model} · ${rows}行（${counts.join("・")}文字） · ${width.toLocaleString("ja-JP")} × ${height.toLocaleString("ja-JP")} mm`, id));
+}
+const directionOptions = new Map();
+for (const [id, { directionLayout }] of Object.entries(templates)) {
+  if (!directionLayout) continue;
+  const { code, page, variant, model, width, height, fields } = directionLayout;
+  const label = [`16-${page - 3}`, model, variant, `${width.toLocaleString("ja-JP")} × ${height.toLocaleString("ja-JP")} mm`,
+    `${fields.map(field => field.ja.length).join("・")}文字`].filter(Boolean).join(" · ");
+  if (!directionOptions.has(code)) directionOptions.set(code, []);
+  directionOptions.get(code).push([label, id]);
+}
 for (const [key, { label }] of Object.entries(frames)) controls.frame.add(new Option(label, key));
 for (const [key, { label }] of Object.entries(boardBlues)) controls.boardBlue.add(new Option(label, key));
 const textPresetGroups = new Map();
@@ -538,10 +575,11 @@ function itemLabel(item) {
   if (item.kind === "specimen") return item.title;
   if (item.kind === "noentry" || item.kind === "bridge" || item.kind === "enclosure" || Object.hasOwn(pictogramPaths, item.kind)) return kindLabel[item.kind];
   if (item.kind === "route") return `${item.route === "national" ? "国道" : "道道"}${item.number || "（番号未入力）"}`;
-  if (item.kind === "distance") return item.roman ? `距離表示 ${item.roman}` : kindLabel.distance;
-  if (item.kind === "roadname" || item.kind === "expressway") return `${kindLabel[item.kind]} ${item.place}`;
-  if (isPlainTextFigure(item.kind)) return [kindLabel[item.kind], item.place.trim().replace(/\s*\r?\n\s*/g, " ")].filter(Boolean).join(" ");
-  return [item.place.trim(), item.roman.trim()].filter(Boolean).join(" / ") || "空のテキスト";
+  const place = plainText(item.place), roman = plainText(item.roman);
+  if (item.kind === "distance") return roman ? `距離表示 ${roman}` : kindLabel.distance;
+  if (item.kind === "roadname" || item.kind === "expressway") return `${kindLabel[item.kind]} ${place}`;
+  if (isPlainTextFigure(item.kind)) return [kindLabel[item.kind], place.trim().replace(/\s*\r?\n\s*/g, " ")].filter(Boolean).join(" ");
+  return [place.trim(), roman.trim()].filter(Boolean).join(" / ") || "空のテキスト";
 }
 
 function syncPosition() {
@@ -666,15 +704,31 @@ function syncBridgeDimensions(item, sources = bridgeSources(currentTemplate())) 
     const input = byId(id);
     const linked = key === "bridgeLength" && length !== undefined;
     input.disabled = linked;
-    input.min = roundTenth(min * scale);
+    input.min = roundTenth(Math.min(min, item[key] ?? initial) * scale);
     input.value = roundTenth(linked ? length : (item[key] ?? initial) * scale);
   }
 }
+
+const editorPanel = byId("editor-title").closest(".editor-panel");
+const editorPages = editorPanel.querySelector(".editor-pages");
+const editorPageButtons = [...byId("editor-pages-nav").querySelectorAll("button")];
+let inspectedSelection = "";
+function setEditorPage(page) {
+  if (editorPanel.dataset.page === page) return;
+  editorPanel.dataset.page = page;
+  for (const button of editorPageButtons) button.setAttribute("aria-pressed", String(button.dataset.editorPage === page));
+  editorPages.scrollTop = 0;
+}
+for (const button of editorPageButtons) button.addEventListener("click", () => setEditorPage(button.dataset.editorPage));
+setEditorPage("board");
 
 function syncInspector() {
   normalizeSelection();
   const multiple = selectionCount() > 1;
   const item = selectedItem();
+  const inspection = [...selectedIds, ...[...selectedArrows].map(index => `arrow:${index}`)].join("|");
+  if (inspection && inspection !== inspectedSelection) setEditorPage("item");
+  inspectedSelection = inspection;
   if (multiple || item?.kind !== "expressway") selectedBadgePart = "";
   controls.inspector.hidden = !item || multiple;
   byId("multi-inspector").hidden = !multiple;
@@ -686,8 +740,14 @@ function syncInspector() {
   controls.itemLatinFont.value = item.latinFont ?? "";
   byId("item-title").textContent = kindLabel[kind];
   byId("text-fields").hidden = kind !== "text";
+  for (const input of [controls.roman, controls.lineGap, controls.romanWidth]) {
+    input.closest("label").hidden = Boolean(item.verticalPlace);
+  }
   byId("single-text-field").hidden = kind !== "label";
   byId("box-text-field").hidden = kind !== "textbox";
+  byId("letter-spacing-field").hidden = !hasJapaneseSpacing(kind);
+  byId("text-markup-help").hidden = !["text", "label", "textbox", "roadname", "expressway", "distance"].includes(kind);
+  controls.spacing.value = item.spacing ?? "";
   byId("text-box-fields").hidden = !textBoxEditor(item);
   byId("text-box-width-label").textContent = kind === "enclosure" ? "囲いの幅" : "枠の最小幅";
   byId("text-box-height-label").textContent = kind === "enclosure" ? "囲いの高さ" : "枠の最小高さ";
@@ -730,7 +790,6 @@ function syncInspector() {
   } else if (kind === "text") {
     controls.place.value = item.place;
     controls.roman.value = item.roman;
-    controls.spacing.value = item.spacing ?? "";
     controls.japaneseWidth.value = item.japaneseWidthScale ?? 100;
     controls.romanWidth.value = item.romanWidthScale ?? 100;
   } else if (kind === "textbox") {
@@ -743,15 +802,45 @@ function syncInspector() {
 
 function syncBoard() {
   const template = currentTemplate();
-  controls.template.value = template.capsuleModule ? "drawing-114-b-100-5" : state.id;
+  const choice = template.directionLayout ? directionLayoutDefaults[template.code]
+    : template.capsuleModule ? "drawing-114-b-100-5"
+    : template.landmarkLayout ? landmarkPanelDefault
+    : template.distanceLayout ? "drawing-106-a-2r-2200" : state.id;
+  controls.template.querySelector("[data-current-only]")?.remove();
+  if (selectableTemplates.has(choice)) {
+    controls.template.value = choice;
+  } else {
+    const label = state.junction === "blank" && state.id === "advance" ? "白紙" : `${template.name}（保存済み）`;
+    const current = new Option(label, "", false, true);
+    current.disabled = true;
+    current.dataset.currentOnly = "";
+    controls.template.prepend(current);
+    controls.template.value = "";
+  }
+  byId("distance-layout-control").hidden = !template.distanceLayout;
+  if (template.distanceLayout) {
+    const { rows, width } = template.distanceLayout;
+    byId("distance-layout").value = `drawing-106-a-${rows}r-${width}`;
+  }
   byId("landmark-count-control").hidden = !template.capsuleModule;
+  byId("landmark-layout-control").hidden = !template.landmarkLayout;
+  if (template.landmarkLayout) byId("landmark-layout").value = state.id;
+  byId("direction-layout-control").hidden = !template.directionLayout;
+  const directionSelect = byId("direction-layout");
+  if (template.directionLayout) {
+    if (directionSelect.dataset.code !== template.code) {
+      directionSelect.replaceChildren(...directionOptions.get(template.code).map(([label, id]) => new Option(label, id)));
+      directionSelect.dataset.code = template.code;
+    }
+    directionSelect.value = state.id;
+  }
   if (template.capsuleModule) byId("landmark-count").value = String(/-(\d+)$/.exec(state.id)?.[1] ?? 5);
   controls.frame.value = state.frame;
   controls.frame.closest("label").hidden = Boolean(templates[state.id].transparent);
-  if (templates[state.id].capsuleModule && state.junction !== "blank") controls.frame.closest("label").hidden = true;
+  if ((template.capsuleModule || template.landmarkFrame) && state.junction !== "blank") controls.frame.closest("label").hidden = true;
   controls.boardBlue.closest("label").hidden = Boolean(template.plateArtwork);
-  controls.boardWidth.closest("label").hidden = Boolean(template.plateArtwork);
-  controls.boardHeight.closest("label").hidden = Boolean(template.plateArtwork);
+  controls.boardWidth.closest("label").hidden = Boolean(template.plateArtwork || template.roadnameBase);
+  controls.boardHeight.closest("label").hidden = Boolean(template.plateArtwork || template.roadnameBase);
   byId("plate-color-field").hidden = !template.plateArtwork;
   if (template.plateArtwork) byId("plate-color").value = template.plateColor;
   controls.boardBlue.value = state.boardBlue;
@@ -918,6 +1007,72 @@ function syncArrowMeasurement(input, value, min, scale, max) {
   else input.removeAttribute("max");
 }
 
+function distanceLayoutGuide(template) {
+  const { width, height, items } = template;
+  const rectangles = (items ?? []).flatMap(item => {
+    if (item.kind === "text" && item.landmarkWidth) {
+      const x = item.x - item.landmarkWidth / 2;
+      return [[x, item.y, item.landmarkWidth, 300], [x, item.y + 300 + item.lineGap, item.landmarkWidth, 150]];
+    }
+    if (item.distanceUnitRight) {
+      return [[item.x - 510, item.y - 150, 255, 300], [item.x - 240, item.y, 240, 150]];
+    }
+    return [];
+  });
+  const rects = [[1, 1, width - 2, height - 2], ...rectangles].map(([x, y, w, h]) =>
+    `<rect x="${x}" y="${y}" width="${w}" height="${h}"/>`).join("");
+  const guide = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><g fill="none" stroke="#ffab35" stroke-width="4">${rects}</g></svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(guide)}`;
+}
+
+function landmarkPanelGuide(template) {
+  const { drawingWidth: width, drawingHeight: height, landmarkFrame: margin, landmarkLayout, textLayouts } = template;
+  const guide = svgNode("svg", { xmlns: "http://www.w3.org/2000/svg", viewBox: `0 0 ${width} ${height}` });
+  const outlines = svgNode("g", { fill: "none", stroke: "#ffab35", "stroke-width": margin / 8 });
+  const rect = (x, y, width, height, rx = 0) => svgNode("rect", { x, y, width, height, rx });
+  for (const inset of [0, margin, 1.5 * margin]) {
+    outlines.append(rect(inset, inset, width - 2 * inset, height - 2 * inset, inset ? 2.25 * margin - inset : 0));
+  }
+  for (const [id, { ja, roman = [] }] of Object.entries(textLayouts)) {
+    if (id.startsWith("landmark-distance-")) continue;
+    for (const [left, top, width, height, count = 1, pitch = width] of [...ja, ...roman]) {
+      for (let i = 0; i < count; i++) outlines.append(rect(left + i * pitch, top, width, height));
+    }
+  }
+  for (const [x, y, width, height] of landmarkLayout.symbolBoxes) outlines.append(rect(x, y, width, height, margin));
+  for (const { contourPaths } of template.layouts.cross.arrowSpecs) {
+    outlines.append(svgNode("path", { d: drawContours(contourPaths).d }));
+  }
+  guide.append(outlines);
+  return `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(guide))}`;
+}
+
+let recentDirectionGuide;
+function directionPanelGuide(template) {
+  const { width, height, directionLayout: source } = template;
+  if (recentDirectionGuide?.source === source && recentDirectionGuide.width === width && recentDirectionGuide.height === height) {
+    return recentDirectionGuide.url;
+  }
+  const guide = svgNode("svg", { xmlns: "http://www.w3.org/2000/svg", viewBox: `0 0 ${width} ${height}` });
+  const outlines = svgNode("g", { fill: "none", stroke: "#ffab35", "stroke-width": 4 });
+  const rect = ([x, y, width, height]) => svgNode("rect", { x, y, width, height });
+  outlines.append(rect([0, 0, source.width, source.height]));
+  for (const { ja, roman } of source.fields) outlines.append(...[...ja, ...(roman ? [roman] : [])].map(rect));
+  outlines.append(...source.distances.map(rect));
+  if (source.enclosure) {
+    const [left, top, right, bottom] = source.enclosure;
+    outlines.append(rect([left, top, right - left, bottom - top]));
+  }
+  if (source.roadName) outlines.append(svgNode("path", { d: contourPath(source.roadName) }));
+  for (const path of [source.frame, ...source.routes.map(route => route.outline), ...source.roads.map(road => road.outline)]) {
+    outlines.append(svgNode("path", { d: contourPath(path) }));
+  }
+  guide.append(outlines);
+  const url = `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(guide))}`;
+  recentDirectionGuide = { source, width, height, url };
+  return url;
+}
+
 function render() {
   if (drawingRoad) { renderRoadDraft(); return; }
   const template = currentTemplate();
@@ -932,6 +1087,7 @@ function render() {
   svg.setAttribute("width", template.width);
   svg.setAttribute("height", template.height);
   svg.style.aspectRatio = `${template.width} / ${template.height}`;
+  svg.style.setProperty("--board-ratio", template.width / template.height);
   const selected = selectedItem();
   byId("roman-fit-hint").hidden = !elements[selected?.id]?.romanWidthLimited;
   if (selected?.kind === "bridge" && selectionCount() <= 1) syncBridgeDimensions(selected, sources);
@@ -1051,7 +1207,7 @@ function render() {
   }
   const overlay = svgNode("g", { "clip-path": "url(#board-clip)", "aria-hidden": "true" }, hitTargets);
   if (placement?.linear) {
-    overlay.append(...placementVertices(template).map(([cx, cy]) =>
+    overlay.append(...placementVertices(template).map(({ point: [cx, cy] }) =>
       svgNode("circle", { cx, cy, r: 15, fill: template.blue, class: "placement-vertex" })));
   }
   if (drag?.placement?.guide) overlay.append(drag.placement.guide);
@@ -1066,9 +1222,20 @@ function render() {
   const referenceName = state.junction !== "blank" && template.layoutReference;
   const landmark = template.referenceCharacterCount && layers.find(item => item.id === "text-landmark");
   const matchingReference = referenceName && (!template.referenceCharacterCount ||
-    [...(landmark?.place ?? "").replace(/\s/g, "")].length === template.referenceCharacterCount);
-  const layoutUrl = matchingReference ? new URL(`./assets/sign-references/${referenceName}.png`, import.meta.url).href : undefined;
-  const sheetUrl = template.drawingPage ? new URL(`./zushu_16_1-16.pdf#page=${template.drawingPage}`, import.meta.url).href : undefined;
+    cellText(landmark?.place ?? "").length === template.referenceCharacterCount);
+  const distanceVariant = state.junction !== "blank" && template.distanceLayout;
+  const customDistanceSize = distanceVariant && (template.width !== template.drawingWidth || template.height !== template.drawingHeight);
+  const useGuide = distanceVariant && (!matchingReference || customDistanceSize);
+  const landmarkGuide = state.junction !== "blank" && template.landmarkLayout;
+  const directionGuide = state.junction !== "blank" && template.directionLayout;
+  const layoutUrl = directionGuide ? directionPanelGuide(template)
+    : landmarkGuide ? landmarkPanelGuide(template)
+    : useGuide ? distanceLayoutGuide(template)
+    : matchingReference ? new URL(`./assets/sign-references/${referenceName}.png`, import.meta.url).href : undefined;
+  byId("reference-layout").textContent = useGuide || landmarkGuide ? "文字の配置ガイドを重ねる" : "レイアウト図を重ねる";
+  const sheetUrl = state.junction !== "blank" && template.drawingPage &&
+    (!template.referenceCharacterCount || matchingReference)
+    ? new URL(`./zushu_16_1-16.pdf#page=${template.drawingPage}`, import.meta.url).href : undefined;
   renderReference(template.width, template.height, overlay, layoutUrl, sheetUrl);
   syncOptions(items, template);
   renderLayers(items, template);
@@ -1204,27 +1371,31 @@ byId("undo-reset").addEventListener("click", () => {
   refresh();
 });
 
-controls.template.addEventListener("change", () => {
-  state.id = controls.template.value;
-  state.junction = templateJunction(state.id, state.junction);
+function switchTemplate(id, junction = state.junction) {
+  if (templates[id].directionLayout && templates[state.id].code !== templates[id].code) state.frame = "edge";
+  state.id = id;
+  state.junction = templateJunction(id, junction);
   state.selected = "";
   selectedArrow = null;
   clearSelection();
   endDrag();
   syncBoard();
   refresh();
+}
+controls.template.addEventListener("change", () => {
+  const id = controls.template.value;
+  if (selectableTemplates.has(id)) switchTemplate(id, "cross");
+});
+byId("distance-layout").addEventListener("change", event => switchTemplate(event.target.value, "cross"));
+byId("landmark-layout").addEventListener("change", event => switchTemplate(event.target.value, "cross"));
+byId("direction-layout").addEventListener("change", event => {
+  const id = event.target.value;
+  if (templates[id]?.directionLayout?.code === templates[state.id].code) switchTemplate(id, "cross");
 });
 byId("landmark-count").addEventListener("change", () => {
   const count = Number(byId("landmark-count").value);
   if (!Number.isInteger(count) || count < 2 || count > 12) return;
-  state.id = `drawing-114-b-100-${count}`;
-  state.junction = "cross";
-  state.selected = "";
-  selectedArrow = null;
-  clearSelection();
-  endDrag();
-  syncBoard();
-  refresh();
+  switchTemplate(`drawing-114-b-100-${count}`, "cross");
 });
 controls.frame.addEventListener("change", () => {
   state.frame = controls.frame.value;
@@ -1375,7 +1546,7 @@ for (const { id, key, min, initial } of bridgeFields) {
     if (item?.kind !== "bridge" || event.target.disabled) return;
     if (Number.isFinite(value)) {
       history.group = null;
-      const dimension = Math.max(min, value / figureSizeScale(item));
+      const dimension = Math.max(Math.min(min, item[key] ?? initial), value / figureSizeScale(item));
       if (dimension === initial) delete item[key];
       else item[key] = dimension;
       refresh();
@@ -1411,9 +1582,11 @@ for (const direction of headDirections) {
   });
 }
 
-function addItem(kind, [x, y], end) {
+function addItem(kind, [x, y], end, width) {
   const items = currentItems();
-  const item = newItem(kind, items, Math.round(x), Math.round(y), kind === "roadside" ? { size: 240 } : {});
+  const properties = kind === "roadside" ? { size: 240 }
+    : kind === "bridge" && width !== undefined ? { bridgeWidth: width } : {};
+  const item = newItem(kind, items, Math.round(x), Math.round(y), properties);
   applyGuidanceTextHeight(item, guidanceTextPresets[state.textPresets[layoutKey(state.id, state.junction)]]);
   if (end) {
     const [dx, dy] = [end[0] - x, end[1] - y];
@@ -1449,7 +1622,7 @@ function setPlacement(next) {
   controls.stage.classList.toggle("placing-figure", Boolean(placement));
   controls.stage.classList.toggle("cutting-road", placement?.kind === "split");
   byId("placement-hint").textContent = !placement ? "" : placement.kind === "split" ? "直線の分けたい位置をクリックします。Escで終了。" : placement.linear
-    ? "頂点に吸い付きます。Ctrlで解除、Shiftで15°刻み、Escで終了。"
+    ? "起点の頂点に吸い付くと幅を引き継ぎます。Ctrlで解除、Shiftで15°刻み、Escで終了。"
     : "板面で図形の中心をクリックします。Escで終了。";
   render();
 }
@@ -1545,6 +1718,7 @@ function renderRoadDraft() {
   svg.setAttribute("height", height);
   svg.setAttribute("aria-label", "自由描画の下書き");
   svg.style.aspectRatio = `${width} / ${height}`;
+  svg.style.setProperty("--board-ratio", width / height);
   svg.replaceChildren(defs, svgNode("rect", { ...panel, fill: currentBlue() }), overlay);
   renderReference(width, height, overlay);
   byId("sign-code").textContent = "自由描画・下書き";
@@ -2018,20 +2192,20 @@ controls.size.addEventListener("blur", () => {
 });
 controls.spacing.addEventListener("input", () => {
   const item = selectedItem();
-  if (item?.kind !== "text") return;
+  if (!hasJapaneseSpacing(item?.kind)) return;
   const value = controls.spacing.valueAsNumber;
   item.spacing = Number.isFinite(value) ? Math.max(-100, Math.min(400, value)) : null;
   refresh();
 });
 controls.spacing.addEventListener("blur", () => {
   const item = selectedItem();
-  if (item?.kind === "text") controls.spacing.value = item.spacing ?? "";
+  if (hasJapaneseSpacing(item?.kind)) controls.spacing.value = item.spacing ?? "";
 });
 controls.lineGap.addEventListener("input", () => {
   const item = selectedItem();
   if (item?.kind !== "text") return;
   const value = controls.lineGap.valueAsNumber;
-  if (Number.isFinite(value)) item.lineGap = Math.max(0, value) / figureSizeScale(item);
+  if (Number.isFinite(value)) item.lineGap = value / figureSizeScale(item);
   else delete item.lineGap;
   refresh();
 });
@@ -2728,28 +2902,53 @@ function placementPoint(event, { width, height }) {
 
 function placementVertices(template) {
   const vertices = new Map();
-  const add = ([x, y]) => {
+  const add = (point, width) => {
+    if (!point) return;
+    const [x, y] = point;
     if (!(x >= 0 && y >= 0 && x <= template.width && y <= template.height)) return;
     const key = `${Math.round(x * 1e6)},${Math.round(y * 1e6)}`;
-    if (!vertices.has(key)) vertices.set(key, [x, y]);
+    const usableWidth = Number.isFinite(width) && width > 0 ? width : undefined;
+    if (!vertices.has(key) || usableWidth !== undefined) vertices.set(key, { point, width: usableWidth });
   };
-  template.arrows.forEach((points, index) => {
-    if (template.hiddenArrows[index]) return;
-    const { head, tail } = arrowEnds(points, template.arrowSpecs[index]);
-    [head, tail, ...template.arrowPivots[index].bends].filter(Boolean).forEach(add);
-  });
-  for (const { id, kind, hidden } of currentItems()) {
-    if (kind === "bridge" && !hidden) elements[id]?.endShape?.ends.forEach(add);
+  const items = currentItems();
+  const byLayer = new Map(items.map(item => [item.id, item]));
+  for (const id of signLayerOrder(template, items)) {
+    const item = byLayer.get(id);
+    if (item) {
+      if (item.kind === "bridge" && !item.hidden) {
+        for (const cap of elements[id]?.roadCaps ?? []) add(cap.center, cap.width);
+      }
+      continue;
+    }
+    const index = arrowLayerIndex(id);
+    if (template.hiddenArrows[index]) continue;
+    const spec = template.arrowSpecs[index];
+    const points = template.arrows[index];
+    const { head, tail } = arrowEnds(points, spec);
+    const settings = arrowSettings(index);
+    const shaftWidth = arrowRoadWidth(settings, spec) * arrowScale(settings);
+    const capWidth = (indices, fallback) => {
+      const a = points[indices?.[0]], b = points[indices?.[1]];
+      return a && b ? Math.hypot(a[0] - b[0], a[1] - b[1]) || fallback : fallback;
+    };
+    const tailWidth = spec.landmarkArrow ? undefined : capWidth(spec.tailIndices, shaftWidth);
+    const headFallback = spec.endWidth ? shaftWidth * spec.endWidth / spec.baseWidth : shaftWidth;
+    const headWidth = spec.landmarkArrow ? undefined : spec.road
+      ? capWidth(spec.headPointIndices ?? spec.headIndices?.slice(1), headFallback) : shaftWidth;
+    add(tail, tailWidth);
+    add(head, headWidth);
+    for (const point of template.arrowPivots[index].bends) add(point, spec.landmarkArrow ? undefined : shaftWidth);
   }
   return [...vertices.values()];
 }
 
 function closestPlacementVertex([x, y], vertices, matches = () => true) {
   let limit = snapTolerance(), chosen;
-  for (const point of vertices) {
+  for (const vertex of vertices) {
+    const { point } = vertex;
     const distance = Math.hypot(point[0] - x, point[1] - y);
     if (distance <= limit && matches(point)) {
-      chosen = point;
+      chosen = vertex;
       limit = distance;
     }
   }
@@ -2775,7 +2974,7 @@ function placementEnd({ start, pointerStart, panel, cursor, vertices }, event) {
     const dx = x - start[0], dy = y - start[1];
     if (Math.hypot(dx, dy) < 1e-7) return true;
     return !axis || (dx * axis[0] + dy * axis[1] > 0 && Math.abs(dx * axis[1] - dy * axis[0]) < 1e-6);
-  });
+  })?.point;
   const snapped = Boolean(vertex && Math.hypot(vertex[0] - start[0], vertex[1] - start[1]) >= 1e-7);
   return { end: snapped ? vertex : end, snapped };
 }
@@ -2789,15 +2988,16 @@ function updatePlacementGuide(draft, event) {
 
 function finishPlacement(event, commit) {
   const draft = drag.placement;
-  const { start, panel } = draft;
+  const { start, panel, startWidth } = draft;
   const { kind, linear } = placement;
   const end = commit && linear ? placementEnd({ ...draft, cursor: placementPoint(event, panel) }, event).end : null;
   endDrag();
   if (!commit || (end && (!end.every(Number.isFinite) || end.every((value, i) => value === start[i]) ||
       (kind === "bridge" && Math.hypot(end[0] - start[0], end[1] - start[1]) < bridgeDefaults.minLength)))) return;
   history.group = null;
-  if (kind === "bridge") addItem(kind, start, end);
-  else if (end) appendRoad({ kind, points: [start, end] });
+  const width = kind === "landmark-arrow" ? undefined : startWidth;
+  if (kind === "bridge") addItem(kind, start, end, width);
+  else if (end) appendRoad({ kind, points: [start, end], ...(width === undefined ? {} : { width }) });
   else if (kind === "ring") appendRoad({ kind, x: start[0], y: start[1] });
   else addItem(kind, start);
 }
@@ -2966,9 +3166,10 @@ svg.addEventListener("pointerdown", event => {
     const vertices = placement.linear ? placementVertices(template) : [];
     const cursor = placementPoint(event, panel);
     if (!cursor.every(Number.isFinite)) return;
-    const start = !(event.ctrlKey || event.metaKey) && closestPlacementVertex(cursor, vertices) || cursor;
+    const vertex = !(event.ctrlKey || event.metaKey) && closestPlacementVertex(cursor, vertices);
+    const start = vertex?.point ?? cursor;
     const guide = placement.linear ? svgNode("line", { x1: start[0], y1: start[1], x2: start[0], y2: start[1], class: "placement-guide" }) : null;
-    drag = { pointer: event.pointerId, placement: { start, pointerStart: cursor, cursor, panel, guide, vertices } };
+    drag = { pointer: event.pointerId, placement: { start, startWidth: vertex?.width, pointerStart: cursor, cursor, panel, guide, vertices } };
     if (guide) svg.lastElementChild.append(guide);
     svg.setPointerCapture(event.pointerId);
     return;

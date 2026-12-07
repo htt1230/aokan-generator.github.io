@@ -81,7 +81,7 @@ function initialCorners({ width, height }) {
   return [[0.2, 0.2], [0.8, 0.2], [0.8, 0.8], [0.2, 0.8]].map(([x, y]) => [x * width, y * height]);
 }
 
-export function setupReferenceImage(stage) {
+export function setupReferenceImage(stage, onHistoryChange = () => {}) {
   const get = name => document.getElementById(`reference-${name}`);
   const dialog = get("dialog"), picker = get("picker"), fileInput = get("file"), apply = get("apply");
   const opacity = get("opacity"), visibleButton = get("visible");
@@ -100,16 +100,38 @@ export function setupReferenceImage(stage) {
   let board = { width: 1, height: 1, before: null };
   let reference, pending, dragging, request = 0;
   let visible = true;
+  let historyToken = 0;
+  let nextHistoryToken = 1;
+  const historyStates = new Map([[historyToken, { reference: null, visible, opacity: opacity.value }]]);
+  function commitReferenceChange() {
+    historyToken = nextHistoryToken++;
+    historyStates.set(historyToken, {
+      reference: reference ? { ...reference, points: reference.points?.map(point => [...point]) } : null,
+      visible,
+      opacity: opacity.value,
+    });
+    onHistoryChange();
+  }
+  function restoreReferenceHistory(token) {
+    const saved = historyStates.get(token);
+    if (!saved) return;
+    historyToken = token;
+    reference = saved.reference ? { ...saved.reference, points: saved.reference.points?.map(point => [...point]) } : null;
+    visible = saved.visible;
+    opacity.value = saved.opacity;
+    get("status").textContent = "";
+    refreshOverlay();
+  }
   const layoutButton = get("layout");
   const layoutSheet = get("layout-sheet");
   layoutButton.addEventListener("click", () => {
     if (!board.layout) return;
     request++;
-    if (reference?.photo) URL.revokeObjectURL(reference.photo.url);
     reference = { warped: board.layout };
     visible = true;
     get("status").textContent = "";
     refreshOverlay();
+    commitReferenceChange();
   });
   overlay.addEventListener("error", () => {
     if (reference && !reference.photo) {
@@ -298,28 +320,32 @@ export function setupReferenceImage(stage) {
     if (!map) return;
     try {
       const warped = warpPhoto(pending.photo, map, board.width, board.height);
-      if (reference?.photo && reference.photo !== pending.photo) URL.revokeObjectURL(reference.photo.url);
       reference = { photo: pending.photo, points: pending.points, warped };
       visible = true;
       refreshOverlay();
+      commitReferenceChange();
       dialog.close();
     } catch {
       get("progress").textContent = "写真を板面に合わせられませんでした。";
     }
   });
   opacity.addEventListener("input", refreshOverlay);
-  visibleButton.addEventListener("click", () => { visible = !visible; refreshOverlay(); });
+  visibleButton.addEventListener("click", () => {
+    visible = !visible;
+    refreshOverlay();
+    commitReferenceChange();
+  });
   get("adjust").addEventListener("click", () => { if (reference?.photo) openPicker(reference.photo, reference.points); });
   get("remove").addEventListener("click", () => {
     request++;
-    if (reference?.photo) URL.revokeObjectURL(reference.photo.url);
     reference = null;
     overlay.removeAttribute("href");
     get("status").textContent = "";
     refreshOverlay();
+    commitReferenceChange();
   });
 
-  return (width, height, before, layout, sheet) => {
+  const render = (width, height, before, layout, sheet) => {
     if (reference && !reference.photo && layout !== board.layout) reference = null;
     board = { width, height, before, layout };
     layoutButton.hidden = !layout;
@@ -328,4 +354,7 @@ export function setupReferenceImage(stage) {
     else layoutSheet.removeAttribute("href");
     refreshOverlay();
   };
+  render.historyToken = () => historyToken;
+  render.restoreHistory = restoreReferenceHistory;
+  return render;
 }

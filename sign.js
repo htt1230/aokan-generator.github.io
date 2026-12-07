@@ -1,10 +1,11 @@
-import { board, bridgeDefaults, defaultLineGap, defaultRoadFlatMargin, expresswayPanel, frames, guidanceTextHeight, isPlainTextFigure, pictogramPaths, textBoxDefaults } from "./templates.js";
+import { board, bridgeDefaults, defaultLineGap, defaultRoadFlatMargin, drawingTextProfiles, expresswayPanel, frames, guidanceTextHeight, isPlainTextFigure, pictogramPaths, textBoxDefaults } from "./templates.js";
 import { shields } from "./route-art.js";
 import { arcRoadOutline, curvedRoadPath } from "./road-drawing.js";
 import { arrowEnds } from "./arrow-snap.js";
-import { contourPath, drawContours, drawingRoadnames } from "./standard-contours.js";
+import { contourPath, drawContours, drawingRoadnames, sampleContour } from "./standard-contours.js";
 import { routes as dimensionedRoutes, roadnames as dimensionedRoadnames } from "./dimensioned-sign-art.js";
 import { dimensionedPictograms } from "./dimensioned-pictograms.js";
+import { cellText, plainText, splitStyledText, styledText, textRows, trimAsciiSpaces } from "./text-markup.js";
 
 const namespace = "http://www.w3.org/2000/svg";
 const xlink = "http://www.w3.org/1999/xlink";
@@ -20,7 +21,8 @@ const shortKanjiSpacing = 105;
 const longKanjiSpacing = 20;
 
 export function usesLatinFont(items) {
-  return items.some(({ place, roman, number, subtitle }) => alphanumeric.test(place ?? "") || roman?.trim() || subtitle?.trim() || number);
+  return items.some(({ place, roman, number, subtitle }) => alphanumeric.test(plainText(place)) ||
+    plainText(roman).trim() || plainText(subtitle).trim() || number);
 }
 
 export function svgNode(tag, attributes = {}, children = []) {
@@ -30,48 +32,184 @@ export function svgNode(tag, attributes = {}, children = []) {
   return element;
 }
 
-function positionPath(path, dx, dy = 0, scaleX = 1) {
+function positionPath(path, dx, dy = 0, scaleX = 1, scaleY = 1) {
   for (const command of path.commands) {
     for (const key of ["x", "x1", "x2"]) {
       if (key in command) command[key] = command[key] * scaleX + dx;
     }
     for (const key of ["y", "y1", "y2"]) {
-      if (key in command) command[key] += dy;
+      if (key in command) command[key] = command[key] * scaleY + dy;
     }
   }
   return path;
 }
 
-function line(font, value, x, y, height, reference, { mixedLatin, digitFace, placeName = false, fromTop = false, centered = false, rightAligned = false, spacing = null, width = 1, maxWidth = Infinity } = {}) {
-  if (!font || !value) return null;
-  const kanjiSpacing = spacing ?? ([...value].filter(char => han.test(char)).length >= 3 ? longKanjiSpacing : shortKanjiSpacing);
+const glyphWidthScale = ({ size = 100, width = 100 }) => size * width / 10000;
+const glyphHeightScale = ({ size = 100, height = 100 }) => size * height / 10000;
+
+function line(font, value, x, y, height, reference, { mixedLatin, digitFace, placeName = false, fromTop = false, centered = false, rightAligned = false, spacing = null, width = 1, maxWidth = Infinity, maxHeight = Infinity } = {}) {
+  const glyphs = styledText(value ?? "");
+  if (!font || !glyphs.length) return null;
+  const kanjiSpacing = spacing ?? (glyphs.filter(({ char }) => han.test(char)).length >= 3 ? longKanjiSpacing : shortKanjiSpacing);
   const runs = [];
-  for (const character of value) {
+  for (const glyph of glyphs) {
+    const { char: character, spacing: inlineGap } = glyph;
+    const widthScale = glyphWidthScale(glyph), heightScale = glyphHeightScale(glyph);
     const digit = digitFace && /[0-9]/.test(character);
     const latin = mixedLatin && alphanumeric.test(character);
     const face = digit ? digitFace : latin ? mixedLatin : font;
     const sample = digit ? "0" : latin ? "H" : reference;
     const kanji = placeName && han.test(character);
+    const spaced = placeName && (spacing === null ? kanji : /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(character));
     const previous = runs.at(-1);
-    if (!kanji && previous?.face === face && previous.sample === sample && !previous.kanji) previous.value += character;
-    else runs.push({ value: character, face, sample, kanji });
+    const space = character === "　";
+    if (!space && !spaced && !kanji && inlineGap === undefined && previous?.face === face &&
+        previous.sample === sample && previous.widthScale === widthScale && previous.heightScale === heightScale &&
+        !previous.space && !previous.spaced &&
+        !previous.kanji && previous.inlineGap === undefined) previous.value += character;
+    else runs.push({ value: character, face, sample, kanji, spaced, widthScale, heightScale, inlineGap, space });
   }
   const path = font.getPath("", 0, 0, 1);
   let cursor = 0;
-  runs.forEach(({ face, sample, value, kanji }, i) => {
+  runs.forEach(({ face, sample, value, kanji, spaced, widthScale, heightScale, inlineGap, space }, i) => {
     const box = face.charToGlyph(sample).getPath(0, 0, face.unitsPerEm).getBoundingBox();
     const size = height * face.unitsPerEm / (box.y2 - box.y1);
-    const scaleX = kanji ? kanjiWidth : 1;
-    path.extend(positionPath(face.getPath(value, 0, 0, size), cursor, 0, scaleX));
-    cursor += face.getAdvanceWidth(value, size) * scaleX;
-    if (kanji && runs[i + 1]?.kanji) cursor += kanjiSpacing * height / 300;
+    const scaleX = widthScale * (kanji ? kanjiWidth : 1);
+    if (!space) path.extend(positionPath(face.getPath(value, 0, 0, size), cursor, 0, scaleX, heightScale));
+    cursor += space ? size * widthScale : face.getAdvanceWidth(value, size) * scaleX;
+    const next = runs[i + 1];
+    if (spaced && next?.spaced) cursor += kanjiSpacing * height / 300;
+    if (next) cursor += inlineGap ?? next.inlineGap ?? 0;
   });
-  if (!path.commands.length) return null;
-  const { x1, x2, y1, y2 } = path.getBoundingBox();
-  const originY = centered ? y - (y1 + y2) / 2 : fromTop ? y - y1 : y;
-  const fittedWidth = x2 > x1 && maxWidth > 0 ? Math.min(width, maxWidth / (x2 - x1)) : width;
-  positionPath(path, rightAligned ? x - x2 * fittedWidth : x - (x1 + x2) / 2 * fittedWidth, originY, fittedWidth);
-  return { path: path.toPathData(3), box: path.getBoundingBox(), widthLimited: fittedWidth < width };
+  const hasInk = path.commands.length > 0;
+  if (!hasInk && !runs.some(run => run.space)) return null;
+  const ink = hasInk ? path.getBoundingBox() : { x1: 0, x2: cursor, y1: -height, y2: 0 };
+  const x1 = runs[0].space ? Math.min(0, ink.x1) : ink.x1;
+  const x2 = runs.at(-1).space ? Math.max(cursor, ink.x2) : ink.x2;
+  const { y1, y2 } = ink;
+  const fittedHeight = y2 > y1 ? Math.min(1, maxHeight / (y2 - y1)) : 1;
+  const originY = centered ? y - (y1 + y2) / 2 * fittedHeight : fromTop ? y - y1 * fittedHeight : y;
+  const fittedWidth = x2 > x1 && maxWidth > 0 ? Math.min(width * fittedHeight, maxWidth / (x2 - x1)) : width * fittedHeight;
+  const originX = rightAligned ? x - x2 * fittedWidth : x - (x1 + x2) / 2 * fittedWidth;
+  positionPath(path, originX, originY, fittedWidth, fittedHeight);
+  return { path: path.toPathData(3), box: {
+    x1: x1 * fittedWidth + originX, x2: x2 * fittedWidth + originX,
+    y1: y1 * fittedHeight + originY, y2: y2 * fittedHeight + originY,
+  }, widthLimited: fittedWidth < width };
+}
+
+function drawingTextGeometry(item, profile, japanese, latin, distanceFont, missing) {
+  const { x, y, dx, dy, place = "", roman = "" } = item;
+  const factor = profile.factor, resize = item.size / profile.size;
+  const spacing = item.spacing == null ? 0 : item.spacing - (profile.spacing ?? 0);
+  const lineGap = (item.lineGap ?? profile.lineGap ?? defaultLineGap) - (profile.lineGap ?? defaultLineGap);
+  const lines = [], unsupported = new Set();
+  let romanLimit = Infinity;
+
+  function ink(value, left, top, width, height, isRoman, rightAligned = false, extraX = 0, extraY = 0) {
+    const text = plainText(value);
+    const latinOnly = isRoman || /^[\x20-\x7e　]+$/u.test(text);
+    const font = latinOnly ? latin : japanese;
+    const digits = item.distanceDigits && !meterDistance.test(plainText(place)) ? distanceFont : null;
+    const reference = !latinOnly ? "国" : /^\d/.test(text) ? "0" : /^m$/.test(text) ? "m" : "H";
+    const widthScale = (item.widthScale ?? 100) * (isRoman ? item.romanWidthScale ?? 100 : item.japaneseWidthScale ?? 100) / 10000;
+    const glyphs = styledText(value);
+    const inlineWidth = glyphs.reduce((max, glyph) => Math.max(max, glyphWidthScale(glyph)), 1);
+    const inlineHeight = glyphs.reduce((max, glyph) => Math.max(max, glyphHeightScale(glyph)), 1);
+    const result = line(font, value,
+      x + ((left + width * (rightAligned ? 1 : 0.5)) * factor - profile.x + extraX) * resize,
+      y + ((top + height / 2) * factor - profile.y + extraY + (isRoman ? lineGap : 0)) * resize,
+      height * factor * resize, reference, {
+        centered: true, rightAligned, mixedLatin: latinOnly ? undefined : latin, digitFace: digits,
+        maxWidth: Math.min(width * factor * resize * inlineWidth, isRoman ? romanLimit : Infinity),
+        maxHeight: height * factor * resize * inlineHeight,
+        width: widthScale,
+        placeName: !latinOnly, spacing,
+      });
+    if (result) lines.push(result);
+    missing(value, char => latinOnly || alphanumeric.test(char) ? latin : japanese).forEach(char => unsupported.add(char));
+  }
+
+  function content(value, [left, top, width, height, count = 1, pitch = width], isRoman, alignRight = false, shift = 0) {
+    if (!value?.length) return;
+    if (count === 1) { ink(value, left, top, width, height, isRoman, alignRight, shift); return; }
+    const chars = cellText(value), offsets = spacingOffsets(chars);
+    const frameWidth = (count - 1) * pitch + width;
+    const step = chars.length > 1 ? (frameWidth - width) / (chars.length - 1) : 0;
+    const cellWidth = chars.length > count ? Math.min(width, step) : width;
+    chars.forEach((char, i) => {
+      const firstCell = alignRight ? count - chars.length : Math.round((count - chars.length) / 2);
+      const center = chars.length <= count
+        ? (firstCell + i) * pitch + width / 2
+        : i * step + width / 2;
+      const extraX = shift + offsets[i] + (alignRight ? 0 : (i - (chars.length - 1) / 2) * spacing);
+      ink([char], left + center - cellWidth / 2, top, cellWidth, height, isRoman, false, extraX);
+    });
+  }
+
+  const parts = (value, boxes, isRoman) => {
+    if (!boxes || !value.length) return;
+    if (profile.split === "vertical" && !isRoman) {
+      const chars = cellText(value), offsets = spacingOffsets(chars);
+      const [left, top, width, height] = boxes[0];
+      const last = boxes.at(-1)[1];
+      const step = chars.length > 1 ? (last - top) / (chars.length - 1) : 0;
+      const cellHeight = chars.length > boxes.length ? Math.min(height, step) : height;
+      chars.forEach((char, i) => {
+        const cellTop = chars.length <= boxes.length ? boxes[Math.round((boxes.length - chars.length) / 2) + i][1] : top + i * step;
+        ink([char], left, cellTop + (height - cellHeight) / 2, width, cellHeight, false, false, 0,
+          offsets[i] + (i - (chars.length - 1) / 2) * spacing);
+      });
+      return;
+    }
+    if (boxes.length === 1) { content(value, boxes[0], isRoman); return; }
+    if (profile.split === "cells" && !isRoman) {
+      const chars = cellText(value);
+      const [left, top, , height] = boxes[0];
+      const [last, , lastWidth] = boxes.at(-1);
+      if (chars.length !== boxes.length) {
+        content(value, [left, top, last + lastWidth - left, height], false);
+      } else {
+        const offsets = spacingOffsets(chars);
+        boxes.forEach((box, i) => {
+          const shift = offsets[i] + (i - (chars.length - 1) / 2) * spacing;
+          content([chars[i]], box, false, false, shift);
+        });
+      }
+      return;
+    }
+    let values;
+    if (profile.split === "metric") {
+      values = splitStyledText(value, /^(.*?)[ \t]*(km|m)[ \t]*$/id);
+    } else if (profile.split === "words") {
+      values = splitStyledText(value, /^([^ \t]+)[ \t]+(.+)$/d);
+    } else {
+      const chars = cellText(value);
+      values = boxes.map((_, i) => i === boxes.length - 1 ? chars.slice(i) : chars.slice(i, i + 1));
+    }
+    const offsets = spacingOffsets(values, (left, right) => spacingBetween(left.at(-1), right[0]));
+    boxes.forEach((box, i) => content(values[i], box, isRoman, profile.split === "metric", offsets[i] ?? 0));
+  };
+
+  parts(place, profile.ja, false);
+  if (profile.fitRoman && lines.length) {
+    const bounds = combine(lines.map(part => part.box));
+    romanLimit = bounds.x2 - bounds.x1;
+  }
+  parts(roman, profile.roman, true);
+  const bounds = combine(lines.map(part => part.box)) ?? { x1: x - 50, y1: y - 50, x2: x + 50, y2: y + 50 };
+  return { lines, bounds, box: moved(bounds, dx, dy), unsupported: [...unsupported], visible: lines.length > 0 };
+}
+
+const spacingBetween = (left, right) => left?.spacing ?? right?.spacing ?? 0;
+
+function spacingOffsets(chars, gap = spacingBetween) {
+  let offset = 0;
+  const positions = chars.map((glyph, i) => {
+    if (i) offset += gap(chars[i - 1], glyph);
+    return offset;
+  });
+  return positions.map(position => position - offset / 2);
 }
 
 function combine(boxes) {
@@ -119,7 +257,7 @@ function expresswayGeometry(item, japanese, latin, scale, missing) {
     const saved = item.badgeParts?.[key];
     const partScale = (saved?.size ?? 100) / 100 * scale;
     const style = { ...profile.style, ...saved, x: x + (saved?.x ?? profile.x) * scale, y: cy + (saved?.y ?? profile.y) * scale };
-    const value = (item[profile.field] ?? "").trim();
+    const value = trimAsciiSpaces(styledText(item[profile.field] ?? ""));
     const name = key === "name";
     const ink = line(name ? japanese : latin, value, style.x, style.y, profile.height * partScale, name ? "国" : "H",
       { centered: true, mixedLatin: name ? latin : undefined, placeName: name, spacing: item.spacing });
@@ -147,6 +285,36 @@ function insidePolygon(x, y, points) {
   return inside;
 }
 
+function fitDrawingRouteNumber(font, number, x, y, height, drawing) {
+  if (!font || !number) return null;
+  const outline = sampleContour(drawing.shield);
+  const margin = drawing.stroke / 2;
+  const [cx, cy] = drawing.center;
+  const measure = candidate => line(font, number, x, y, candidate, "0", { centered: true });
+  const fits = ({ box }) => {
+    const { x1, y1, x2, y2 } = outsetBox(box, margin);
+    const offsetX = cx - x, offsetY = drawing.digitCenterY - y;
+    return [[x1, y1], [x1, y2], [x2, y1], [x2, y2]].every(([px, py]) =>
+      insidePolygon(px + offsetX, py + offsetY, outline));
+  };
+
+  const requested = measure(height);
+  if (!requested || fits(requested)) return requested;
+  let min = 0, max = Math.min(height, drawing.height);
+  let fitted = null;
+  for (let i = 0; i < 16; i++) {
+    const mid = (min + max) / 2;
+    const candidate = measure(mid);
+    if (fits(candidate)) {
+      min = mid;
+      fitted = candidate;
+    } else {
+      max = mid;
+    }
+  }
+  return fitted;
+}
+
 function routeGeometry(item, latin) {
   const { x, y, dx, dy, route, number, size } = item;
   const drawing = route === "national" && dimensionedRoutes[item.routeDrawing];
@@ -158,8 +326,8 @@ function routeGeometry(item, latin) {
       x1: Math.min(...points.map(p => p[0])), x2: Math.max(...points.map(p => p[0])),
       y1: Math.min(...points.map(p => p[1])), y2: Math.max(...points.map(p => p[1])),
     }, stroke);
-    const ink = line(latin, number, x, drawing.digitCenterY + y - cy, drawing.digitHeight * size / 100, "0",
-      { centered: true, maxWidth: (bounds.x2 - bounds.x1) * 0.74 });
+    const ink = fitDrawingRouteNumber(latin, number, x, drawing.digitCenterY + y - cy,
+      drawing.digitHeight * size / 100, drawing);
     return { bounds, lines: ink ? [ink] : [], shield: { d, stroke, points: points.map(([px, py]) => [px + dx, py + dy]), padding: stroke },
       visible: true, unsupported: [] };
   }
@@ -255,27 +423,30 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont) 
     return { lines: [], bounds, box: moved(bounds, dx, dy), visible: true, unsupported: [],
       noEntryTransform: `translate(${bounds.x1} ${bounds.y1}) scale(${3 * scale})` };
   }
-  const missing = (value, faceFor) => [...value].filter(char => {
+  const missing = (value, faceFor) => [...plainText(value)].filter(char => {
     const face = faceFor(char);
-    return face && !face.charToGlyphIndex(char);
+    return !/\s/u.test(char) && face && !face.charToGlyphIndex(char);
   });
+  const textProfile = drawingTextProfiles[item.drawingTextPreset];
+  if (textProfile) return drawingTextGeometry(item, textProfile, japanese, latin, distanceFont, missing);
   if (isPlainTextFigure(kind)) {
-    const rows = place.split(/\r\n?|\n/);
-    const values = kind === "textbox" ? rows : [rows.join(" ")];
+    const values = textRows(kind === "textbox" ? place : place.replace(/\r\n?|\n/g, " "));
     const height = 150 * scale, rowStep = height * 1.4;
     const unsupported = new Set();
     const lines = [], boxes = [];
     values.forEach((row, index) => {
-      const value = row.trim();
+      const value = trimAsciiSpaces(row);
+      const text = plainText(value);
       const center = y + (index - (values.length - 1) / 2) * rowStep;
-      const latinOnly = /^[\x20-\x7e]+$/.test(value) && alphanumeric.test(value);
-      const metricDistance = kind === "label" && item.distanceUnitRight && /^(\d+(?:[.,]\d+)?)\s*(km)$/i.exec(value);
-      if (metricDistance) {
+      const latinOnly = /^[\x20-\x7e　]+$/u.test(text) && alphanumeric.test(text);
+      const metricDistance = kind === "label" && item.distanceUnitRight &&
+        splitStyledText(value, /^(\d+(?:[.,]\d+)?)[ \t]*(km)$/id);
+      if (metricDistance?.length === 2) {
         const width = (item.widthScale ?? 100) / 100;
         const unitHeight = height * (item.distanceUnitScale ?? 0.5);
-        const unit = line(latin, metricDistance[2], x, center + (height - unitHeight) / 2, unitHeight, "H",
+        const unit = line(latin, metricDistance[1], x, center + (height - unitHeight) / 2, unitHeight, "H",
           { centered: true, rightAligned: true, width });
-        const digits = unit && line((item.distanceDigits !== false && distanceFont) || latin, metricDistance[1],
+        const digits = unit && line((item.distanceDigits !== false && distanceFont) || latin, metricDistance[0],
           unit.box.x1 - 0.1 * height * width, center, height, "0", { centered: true, rightAligned: true, width });
         const parts = [digits, unit].filter(Boolean);
         lines.push(...parts);
@@ -284,8 +455,8 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont) 
         return;
       }
       const ink = line(latinOnly ? latin : japanese, value, x, center, height, latinOnly ? "H" : "国",
-        { mixedLatin: latinOnly ? undefined : latin, digitFace: item.distanceDigits && !meterDistance.test(value) ? distanceFont : null,
-          centered: true, width: (item.widthScale ?? 100) / 100 });
+        { mixedLatin: latinOnly ? undefined : latin, digitFace: item.distanceDigits && !meterDistance.test(text) ? distanceFont : null,
+          centered: true, width: (item.widthScale ?? 100) / 100, placeName: item.spacing != null, spacing: item.spacing ?? null });
       if (ink) { lines.push(ink); boxes.push(ink.box); }
       else if (values.length > 1) boxes.push({ x1: x, x2: x, y1: center - height / 2, y2: center + height / 2 });
       missing(value, char => latinOnly || alphanumeric.test(char) ? latin : japanese).forEach(char => unsupported.add(char));
@@ -319,14 +490,21 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont) 
       const h = height / (vertical ? exact.width : exact.height);
       const lines = [];
       if (exact.stroke) {
-        lines.push(line(japanese, place, x, mid, 180 * h, "国",
-          { centered: true, mixedLatin: latin, placeName: true, spacing: item.spacing, maxWidth: width * 0.75 }));
+        const chars = cellText(place), offsets = spacingOffsets(chars);
+        const pitch = width * 0.75 / Math.max(4, chars.length);
+        chars.forEach((char, index) => {
+          const charX = x + offsets[index] + (index - (chars.length - 1) / 2) * (pitch + (item.spacing ?? 0) * scale);
+          lines.push(line(japanese, [char], charX, mid, 180 * h, "国", {
+            centered: true, mixedLatin: latin, maxWidth: pitch * 0.9 * Math.max(1, (char.width ?? 100) / 100),
+            maxHeight: 180 * h * Math.max(1, glyphHeightScale(char)),
+          }));
+        });
       } else if (vertical) {
-        const chars = [...place].filter(char => !/\s/u.test(char));
+        const chars = cellText(place), offsets = spacingOffsets(chars);
         const step = Math.min(130 * width / 800, 490 * width / 800 / Math.max(1, chars.length - 1));
         chars.forEach((char, i) => {
-          const charX = x + (i - (chars.length - 1) / 2) * step;
-          const ink = line(japanese, char, charX, mid, 100 * h, "国", { centered: true, mixedLatin: latin });
+          const charX = x + offsets[i] + (i - (chars.length - 1) / 2) * step;
+          const ink = line(japanese, [char], charX, mid, 100 * h, "国", { centered: true, mixedLatin: latin });
           if (ink) lines.push({ ...ink, transform: `rotate(-90 ${charX} ${mid})` });
         });
       } else {
@@ -352,6 +530,19 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont) 
     return { lines: name ? [name] : [], bounds, box: moved(bounds, dx, dy), unsupported, visible: true,
       badge: { kind, x, y, scale, bounds, minimumWidth, tips, panel, drawing } };
   }
+  if (kind === "text" && item.verticalPlace) {
+    const chars = cellText(place), offsets = spacingOffsets(chars);
+    const height = Math.min(guidanceTextHeight * scale, 400 / Math.max(chars.length, 1));
+    const step = height * 1.3;
+    const lines = chars.map((char, i) => line(japanese, [char], x, y + offsets[i] + (i - (chars.length - 1) / 2) * step, height, "国",
+      { centered: true, mixedLatin: latin, width: (item.japaneseWidthScale ?? 100) / 100 }));
+    const ink = lines.filter(Boolean);
+    const raw = combine(ink.map(part => part.box)) ?? { x1: x - 50, x2: x + 50, y1: y - 50, y2: y + 50 };
+    const width = (item.widthScale ?? 100) / 100;
+    const bounds = { ...raw, x1: x + (raw.x1 - x) * width, x2: x + (raw.x2 - x) * width };
+    return { lines: ink, bounds, box: moved(bounds, dx, dy), unsupported, visible: ink.length > 0,
+      textTransform: width === 1 ? null : `translate(${x} 0) scale(${width} 1) translate(${-x} 0)` };
+  }
   const placeLine = line(japanese, place, x, y, guidanceTextHeight * scale, "国",
     { mixedLatin: latin, placeName: true, spacing: item.spacing, width: (item.japaneseWidthScale ?? 100) / 100,
       fromTop: Boolean(item.landmarkWidth), maxWidth: item.landmarkWidth ?? Infinity });
@@ -359,7 +550,7 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont) 
   const romanWidth = (item.romanWidthScale ?? 100) / 100;
   const romanHeight = guidanceTextHeight / 2;
   const romanLine = kind === "distance" ? line(latin, roman, x, y, 155 * scale, "0", {
-    digitFace: item.distanceDigits === false || meterDistance.test(roman) ? null : distanceFont,
+    digitFace: item.distanceDigits === false || meterDistance.test(plainText(roman)) ? null : distanceFont,
   })
     : placeLine ? line(latin, roman, x, placeLine.box.y2 + gap, romanHeight * scale, "H", {
       fromTop: true, width: romanWidth, maxWidth: placeLine.box.x2 - placeLine.box.x1,
@@ -713,7 +904,8 @@ function textBoxArt(item, { bounds, border, outer, gap }, blue, white, radius = 
 export function drawSign(template, items, elements, frame = frames.line, idPrefix = "") {
   const { height, width = board.width, blue = board.blue } = template;
   const white = /^#fff(?:fff)?$/i.test(blue) ? board.blue : board.white;
-  const { inset, radius, strokeWidth = 0, whiteOutside = false } = frame;
+  const { inset, radius, strokeWidth = 0, whiteOutside = false } =
+    !frame.whiteOutside && template.lineFrame ? template.lineFrame : frame;
   const clipId = `${idPrefix}board-clip`;
   const clip = svgNode("clipPath", { id: clipId }, [
     svgNode("rect", { width, height, rx: template.capsuleModule ? height / 2 : 0 }),
@@ -736,12 +928,16 @@ export function drawSign(template, items, elements, frame = frames.line, idPrefi
   const order = signLayerOrder(template, items);
   const itemById = new Map(items.map(item => [item.id, item]));
   const painted = svgNode("g", { "clip-path": `url(#${clipId})`, fill: white }, template.transparent ? [] : [
-    svgNode("rect", { width, height, fill: !template.capsuleModule && whiteOutside ? white : blue }),
+    svgNode("rect", { width, height, fill: !template.capsuleModule && !template.landmarkFrame && whiteOutside ? white : blue }),
     template.capsuleModule ? svgNode("rect", {
       x: 0.125 * template.capsuleModule, y: 0.125 * template.capsuleModule,
       width: width - 0.25 * template.capsuleModule, height: height - 0.25 * template.capsuleModule,
       rx: height / 2 - 0.125 * template.capsuleModule, fill: "none",
       stroke: white, "stroke-width": 0.05 * template.capsuleModule,
+    }) : template.landmarkFrame ? svgNode("rect", {
+      x: 1.25 * template.landmarkFrame, y: 1.25 * template.landmarkFrame,
+      width: width - 2.5 * template.landmarkFrame, height: height - 2.5 * template.landmarkFrame,
+      rx: template.landmarkFrame, fill: "none", stroke: white, "stroke-width": template.landmarkFrame / 2,
     }) : whiteOutside && template.innerFrame && width === template.drawingWidth && height === template.drawingHeight
       ? svgNode("path", { d: contourPath(template.innerFrame), fill: blue })
       : svgNode("rect", whiteOutside
@@ -752,6 +948,10 @@ export function drawSign(template, items, elements, frame = frames.line, idPrefi
     const colors = [white, blue, template.plateColor];
     painted.append(...template.plateArtwork.map((commands, index) =>
       svgNode("path", { d: contourPath(commands), fill: colors[index] })));
+  }
+  if (template.roadnameBase) {
+    painted.append(...template.roadnameBase.map((commands, index) =>
+      svgNode("path", { d: contourPath(commands), fill: index === 1 ? blue : white })));
   }
   const customOrder = template.layerOrder?.length ? new Map(order.map((id, i) => [id, i])) : null;
   const joints = roadJointPaths(template, items.filter(item => !item.hidden), elements, customOrder);
@@ -835,7 +1035,7 @@ export function drawSign(template, items, elements, frame = frames.line, idPrefi
       group.append(polygon(white, outer), polygon(blue, insetOutline(outer, rim)),
         polygon(white, roadNameOutline(b, tips, inset, shoulder, tipInset, flatInset)));
     }
-    const textColor = textBox ? item.boxTextColor ?? white : badge?.kind === "roadname" ? blue : white;
+    const textColor = textBox ? item.boxTextColor ?? white : badge?.kind === "roadname" || template.roadnameBase ? blue : white;
     const paths = lines.map(({ path, transform, fill }) => svgNode("path", { d: path, fill: fill ?? textColor, ...(transform ? { transform } : {}),
       "fill-rule": elements[item.id].evenOdd ? "evenodd" : "nonzero" }));
     if (textTransform) group.append(svgNode("g", { transform: textTransform }, paths));

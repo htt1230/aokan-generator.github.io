@@ -2,6 +2,9 @@ import { arcRoadPart, cornerRoadPart, defaultRoadWidth, maxEndRetraction, roadPa
 import { standardContours, drawContours, drawingShields } from "./standard-contours.js";
 import { routes as dimensionedRoutes, roadnames as dimensionedRoadnames, junction as dimensionedJunction } from "./dimensioned-sign-art.js";
 import { dimensionedPictograms } from "./dimensioned-pictograms.js";
+import { drawingTextLayouts } from "./drawing-text-layouts.js";
+import { directionLayouts } from "./direction-layouts.js";
+import { directionRoadPrimitives } from "./direction-roads.js";
 import { shields } from "./route-art.js";
 import { defaultArrowheadFactor, referenceArrowhead } from "./arrow-head.js";
 export { defaultArrowheadFactor } from "./arrow-head.js";
@@ -323,7 +326,7 @@ export const templates = {
     signRule("lower-divider", [35, 1300], [2765, 1300])),
   },
   "route-confirmation": {
-    code: "106-A", name: "方面及び距離", description: "直進方向の地名と残り距離", height: 1450,
+    code: "106-A", name: "方面及び距離", description: "直進方向の地名と残り距離", height: 1450, archived: true,
     ...fixedLayout([
       signPlace("straight", 1325, 340, 78), signLabel("distance-first", "10km", 2400, 340, 142, { distanceUnitRight: true }),
       signPlace("right", 1325, 905, 78), signLabel("distance-second", "7km", 2400, 905, 142, { distanceUnitRight: true }),
@@ -385,11 +388,11 @@ const drawingLabels = {
   ],
   "route-confirmation": [
     { id: "destination-frame", kind: "enclosure", x: 1240, y: 1015, boxWidth: 1170, boxHeight: 660, boxBorderWidth: 15 },
-    drawingPlace("first", "岩見沢", "Iwamizawa", 1240, 405),
-    drawingPlace("second", "美唄市", "Bibai", 1240, 1060),
+    { ...drawingPlace("first", "岩見沢", "Iwamizawa", 1240, 105, 100, 50), landmarkWidth: 1020 },
+    { ...drawingPlace("second", "美唄市", "Bibai", 1240, 760), landmarkWidth: 1020 },
     drawingLabel("route-straight", "12", 335, 745, 250),
-    { ...drawingLabel("distance-first", "10km", 2575, 255, 300), distanceUnitRight: true },
-    { ...drawingLabel("distance-second", "7km", 2575, 910, 300), distanceUnitRight: true },
+    { ...drawingLabel("distance-first", "10km", 2695, 255, 300), distanceUnitRight: true },
+    { ...drawingLabel("distance-second", "7km", 2695, 910, 300), distanceUnitRight: true },
   ],
 };
 
@@ -412,50 +415,31 @@ function drawingTurn(y, bottom) {
   ];
 }
 
-const withLayoutOutline = (part, layoutOutline) => ({ ...part, layoutOutline });
-const layoutArrowPaths = id => standardContours[id].shapes[0].paths;
-const moveToEnd = command => ["M", ...command.slice(-2)];
-function drawnTurn(id, y, bottom) {
-  const [path] = layoutArrowPaths(id);
-  return drawingTurn(y, bottom).map((part, index) => withLayoutOutline(part, [
-    [moveToEnd(path[4]), ...path.slice(5, 14), ["Z"]],
-    [path[0], ["L", ...path[3].slice(-2)], path[4], ["L", ...path[13].slice(-2)], path[14], ["Z"]],
-    [...path.slice(0, 4), ["Z"]],
-  ][index]));
-}
-const [advanceHead, advanceLeft, advanceStem] = layoutArrowPaths("advance");
-const [junctionHead, junctionLeft, junctionStem, junctionRight] = layoutArrowPaths("junction");
-const [namedAdvanceHead, namedAdvanceBody] = layoutArrowPaths("advance-roadname");
-
 const drawingArrows = {
   advance: [
-    withLayoutOutline(drawingArrow("straight", [2198, 995], [2198, 663]), advanceHead),
-    withLayoutOutline(drawingArrow("left", [1178, 1763], [648, 1763]), advanceLeft),
-    withLayoutOutline(drawingRoad("approach", [2195, 2126], [2195, 1477]), advanceStem),
+    drawingArrow("straight", [2195, 1230], [2195, 663]),
+    drawingArrow("left", [2195, 1763], [648, 1763]),
+    drawingRoad("approach", [2195, 2126], [2195, 1230]),
   ],
   junction: [
-    withLayoutOutline(drawingArrow("straight", [1500, 995], [1500, 663]), junctionHead),
-    withLayoutOutline(drawingArrow("left", [735, 1820], [202, 1820]), junctionLeft),
-    withLayoutOutline(drawingArrow("right", [2265, 1820], [2798, 1820]), junctionRight),
-    withLayoutOutline(drawingRoad("approach", [1500, 2200], [1500, 1477]), junctionStem),
+    drawingArrow("straight", [1500, 1230], [1500, 663]),
+    drawingArrow("left", [1500, 1820], [202, 1820]),
+    drawingArrow("right", [1500, 1820], [2798, 1820]),
+    drawingRoad("approach", [1500, 2200], [1500, 1230]),
   ],
-  "advance-panel": drawnTurn("advance-panel", 928, 1410),
-  "junction-panel": drawnTurn("junction-panel", 986.465, 1678.25),
+  "advance-panel": drawingTurn(928, 1410),
+  "junction-panel": drawingTurn(986.465, 1678.25),
   "advance-roadname": [
-    withLayoutOutline(drawingArrow("straight", [1500, 1095], [1500, 763]), namedAdvanceHead),
-    withLayoutOutline(drawingArrow("left", [1425, 1858], [202, 1858]),
-      [moveToEnd(namedAdvanceBody[11]), ...namedAdvanceBody.slice(12, 27), ["Z"]]),
-    withLayoutOutline(drawingArrow("right", [1575, 1858], [2798, 1858]),
-      [...namedAdvanceBody.slice(0, 8), ["L", ...namedAdvanceBody[29].slice(-2)], ...namedAdvanceBody.slice(30),]),
-    withLayoutOutline(drawingRoad("approach", [1500, 2226], [1500, 1577]),
-      [moveToEnd(namedAdvanceBody[8]), ...namedAdvanceBody.slice(9, 12), ["L", ...namedAdvanceBody[26].slice(-2)],
-        ...namedAdvanceBody.slice(27, 30), ["Z"]]),
+    drawingArrow("straight", [1500, 1350], [1500, 763]),
+    drawingArrow("left", [1500, 1858.165], [202, 1858.165]),
+    drawingArrow("right", [1500, 1858.165], [2798, 1858.165]),
+    drawingRoad("approach", [1500, 2226], [1500, 1350]),
   ],
   "junction-roadname": [
-    { ...drawingArrow("straight", [1503, 1095], [1503, 763], 157.5), layoutOutline: dimensionedJunction.upper },
-    { ...drawingArrow("left", [1414, 1835], [202, 1835], 182.5), layoutOutline: dimensionedJunction.left },
-    { ...drawingArrow("right", [1586, 1835], [2798, 1835], 182.5), layoutOutline: dimensionedJunction.right },
-    { ...drawingRoad("approach", [1500, 2194], [1500, 1577], 171.5), layoutOutline: dimensionedJunction.approach },
+    drawingArrow("straight", [1500, 1350], [1500, 763], 157.5),
+    drawingArrow("left", [1500, 1835.69115], [202, 1835.69115], 182.5),
+    drawingArrow("right", [1500, 1835.69115], [2798, 1835.69115], 182.5),
+    drawingRoad("approach", [1500, 2194], [1500, 1350], 157.5),
   ],
   "route-confirmation": [drawingArrow("straight", [337, 1294], [337, 114])],
 };
@@ -495,6 +479,7 @@ for (const [id, { page, width, height, innerFrame, shapes }] of Object.entries(s
     ...(id === "route-confirmation" ? {} : { layoutReference: id }),
     ...fixedLayout(items, ...parts),
   };
+  if (id === "route-confirmation") templates[`drawing-${id}`].archived = true;
   const previousPoints = drawContours(shapes[0].paths).points;
   const previousX = previousPoints.map(point => point[0]), previousY = previousPoints.map(point => point[1]);
   Object.assign(templates[`drawing-${id}`].layouts.cross, { legacyParts,
@@ -529,6 +514,70 @@ function dimensionedTemplate(id, code, name, width, height, page, items, ...part
     ...fixedLayout(items, ...parts),
   };
 }
+export const directionLayoutDefaults = {
+  "108-A": "drawing-direction-123",
+  "108の2-A": "drawing-direction-127",
+  "108-B": "drawing-direction-139-left",
+  "108の2-B": "drawing-direction-140-left",
+};
+
+const hokkaidoPlaces = {
+  2: [["札幌", "Sapporo"], ["小樽", "Otaru"], ["旭川", "Asahikawa"], ["函館", "Hakodate"],
+    ["帯広", "Obihiro"], ["釧路", "Kushiro"], ["稚内", "Wakkanai"], ["網走", "Abashiri"]],
+  3: [["岩見沢", "Iwamizawa"], ["苫小牧", "Tomakomai"], ["北広島", "Kitahiroshima"], ["富良野", "Furano"],
+    ["喜茂別", "Kimobetsu"], ["留寿都", "Rusutsu"], ["新得町", "Shintoku"], ["美瑛町", "Biei"]],
+  4: [["中島公園", "Nakajima Park"], ["大沼公園", "Onuma Park"], ["円山公園", "Maruyama Park"],
+    ["真駒内駅", "Makomanai Sta."], ["南千歳駅", "Minami-Chitose Sta."], ["小樽築港", "Otaru-Chikko"]],
+};
+const hokkaidoRoadNames = [["北一条通", ""], ["創成川通", ""], ["羊ヶ丘通", ""]];
+
+for (const [layoutIndex, source] of directionLayouts.entries()) {
+  const { page, variant, model, code, width, height, frame, fields, routes, distances, enclosure, roadName } = source;
+  const id = `drawing-direction-${page}${variant === "左折" ? "-left" : variant === "右折" ? "-right" : ""}`;
+  const items = [], textLayouts = {};
+  if (enclosure) {
+    const [left, top, right, bottom] = enclosure;
+    items.push({ id: "destination-frame", kind: "enclosure", x: Math.round((left + right) / 2), y: Math.round((top + bottom) / 2),
+      boxWidth: right - left, boxHeight: bottom - top, boxBorderWidth: 15, boxFillMode: "transparent" });
+  }
+  fields.forEach(({ ja, roman }, index) => {
+    const [left, top, , h] = ja[0], [last, , lastWidth] = ja.at(-1);
+    const placeChoices = hokkaidoPlaces[ja.length].map(([name, reading]) => [name, roman ? reading : ""]);
+    const [place, reading] = placeChoices[(layoutIndex + index) % placeChoices.length];
+    const item = drawingPlace(`destination-${index + 1}`, place, reading, Math.round((left + last + lastWidth) / 2), top, h / 3, -30);
+    items.push({ ...item, placeChoices });
+    textLayouts[item.id] = { ja, ...(roman ? { roman: [roman] } : {}), split: "cells", fitRoman: true };
+  });
+  distances.forEach((box, i) => {
+    const [x, y, w, h] = box;
+    const item = drawingLabel(`distance-${i + 1}`, "300m", Math.round(x + w / 2), Math.round(y + h / 2), h);
+    items.push({ ...item, distanceDigits: false });
+    textLayouts[item.id] = { ja: [box] };
+  });
+  routes.forEach(({ box: [x, y, w, h] }, i) => {
+    items.push({ id: `route-${i + 1}`, kind: "route", route: "national", number: ["12", "5", "36"][i],
+      x: Math.round(x + w / 2), y: Math.round(y + h / 2), size: 100, autoSize: true,
+      figureScale: h / nationalVisibleHeight });
+  });
+  if (roadName) {
+    const scale = 280 / 195;
+    items.push({ ...plaque(986), x: 1300, y: 986 + Math.round(62.5 * scale),
+      size: scale * 100, roadLength: 1212 / scale, place: hokkaidoRoadNames[0][0], placeChoices: hokkaidoRoadNames });
+  }
+  const arrows = directionRoadPrimitives(source).map(({ points, arrow, arc, width = 150 }, i) => {
+    const key = `dimensioned-road-${i + 1}`;
+    const part = arc ? arcRoadPart(key, points, width)
+      : arrow ? arrowPart(key, points, width, width) : roadPart(key, points, width, width);
+    return { ...part, baseWidth: width, label: arc ? "円弧道路" : arrow ? "矢印" : "直線道路" };
+  });
+  const name = code === "108-A" || code === "108-B" ? "方面及び方向の予告" : "方面及び方向";
+  dimensionedTemplate(id, code, name, width, height, page, items, ...arrows);
+  Object.assign(templates[id], {
+    description: model ?? variant, innerFrame: frame, textLayouts, directionLayout: source,
+    archived: id !== directionLayoutDefaults[code],
+  });
+}
+
 const legacyDimensionBox = (id, x, y, boxWidth, boxHeight, extra = {}) => ({
   id, kind: "textbox", x, y, place: "", roman: "", boxWidth, boxHeight,
   boxPaddingX: 0, boxPaddingY: 0, boxBorderWidth: 10, boxFillMode: "transparent", ...extra,
@@ -537,49 +586,66 @@ const legacyDimensionBox = (id, x, y, boxWidth, boxHeight, extra = {}) => ({
 // 106-A variants keep the route symbol and northbound arrow in their own
 // column. The destinations and distances are laid out as evenly spaced rows.
 for (const [rows, width, height] of [
-  [2, 2200, 1400], [2, 2600, 1400], [2, 3000, 1400],
+  [2, 2200, 1400], [2, 2600, 1400], [2, 2800, 1400], [2, 3000, 1400],
   [3, 2200, 1800], [3, 2600, 1800], [3, 3000, 1800],
 ]) {
   const id = `drawing-106-a-${rows}r-${width}`;
   const rowNames = rows === 2
-    ? [["日本橋", "Nihonbashi", "30km"], ["日比谷", "Hibiya", "50km"]]
+    ? width === 2200 ? [["銀座", "Ginza", "30km"], ["新宿", "Shinjuku", "50km"]]
+      : [["日本橋", "Nihonbashi", "30km"], ["日比谷", "Hibiya", "50km"]]
     : [["日本橋", "Nihonbashi", "30km"], ["銀座", "Ginza", "12km"], ["日比谷", "Hibiya", "50km"]];
-  const placeX = Math.round((690 + width - 340) / 2);
-  const rowY = rows === 2 ? [415, 1075] : [300, 860, 1420];
+  const b28 = rows === 2 && width === 2800;
+  const draft = rows === 2 && width === 2200 ? "106-a-layout" : b28 ? "106-a-b28-layout" : null;
+  const placeX = b28 ? 1240 : Math.round(1045 + (width - 2200) / 2);
+  const rowY = rows === 2 ? (b28 ? [405, 1060] : [415, 1075]) : [415, 950, 1485];
+  const distanceX = width - 105;
+  const routeX = b28 ? 337 : 357;
   const items = [
-    { id: "route-national", kind: "route", route: "national", number: "12", x: 355, y: height / 2, size: 100, autoSize: true },
+    { id: "route-national", kind: "route", route: "national", number: "12", x: routeX, y: b28 ? 768 : height / 2 + 65,
+      size: 100, autoSize: true, figureScale: 500 / nationalVisibleHeight },
+    ...(b28 ? drawingLabels["route-confirmation"].filter(item => item.kind === "enclosure") : []),
     ...rowNames.flatMap(([place, roman, distance], index) => [
-      drawingPlace(rows === 2 ? ["north", "south"][index] : ["north", "middle", "south"][index], place, roman, placeX, rowY[index]),
+      { ...drawingPlace(rows === 2 ? ["north", "south"][index] : ["north", "middle", "south"][index],
+        place, roman, placeX, rowY[index] - 300, 100, b28 && index === 0 ? 50 : 60), landmarkWidth: b28 ? 1020 : 690 },
       { ...drawingLabel(rows === 2 ? ["distance-north", "distance-south"][index] : `distance-${index + 1}`,
-        distance, width - 155, rowY[index] - 150, 300), distanceUnitRight: true },
+        distance, distanceX, rowY[index] - 150, 300), distanceUnitRight: true },
     ]),
   ];
-  dimensionedTemplate(id, "106-A", `方面及び距離（${rows}行・横幅${width.toLocaleString("ja-JP")}mm）`, width, height, 104, items,
-    arrowPart("straight", [[355, height - 210], [355, 210]], 150, 150));
-  Object.assign(templates[id], { layoutReference: rows === 2 && width === 2200 ? "106-a-layout" : undefined });
+  dimensionedTemplate(id, "106-A", "方面及び距離", width, height, b28 ? 109 : draft ? 104 : undefined, items,
+    arrowPart("straight", [[routeX, b28 ? 1295 : height - 125], [routeX, 115]], 150, 150));
+  Object.assign(templates[id], { distanceLayout: { rows, width }, archived: id !== "drawing-106-a-2r-2200",
+    layoutReference: draft, ...(b28 ? { innerFrame: standardContours["route-confirmation"].innerFrame } : {}) });
 }
 templates["drawing-106-a-b22"] = {
   ...templates["drawing-106-a-2r-2200"], archived: true, hideInStart: true,
 };
+Object.assign(templates["drawing-route-confirmation"], {
+  distanceLayout: { rows: 2, width: 2800 }, layoutReference: "106-a-b28-layout",
+});
 
 // Sheet 16-72: overall arrow size is 1.3h × h. The undimensioned
 // corners follow the traced proportions of the two closed outlines.
 const landmarkArrowHalf = [[0, 0.365], [0.95, 0.365], [0.55, 0], [0.8, 0], [1.3, 0.48], [0, 0.48]];
-function landmarkArrowPaths(x, y, h, span = 1.3 * h) {
+const roadsideArrowHalf = [[0, 0.38], [0.835, 0.38], [0.45, 0], [0.81, 0], [1.3, 0.48], [0, 0.48]];
+function landmarkArrowPaths(x, y, h, span = 1.3 * h, half = landmarkArrowHalf) {
   const headScale = Math.min(h, span / 1.3);
   const shaftExtension = span - 1.3 * headScale;
   return [false, true].map(mirror => [
-    ...landmarkArrowHalf.map(([px, py], i) =>
+    ...half.map(([px, py], i) =>
       [i ? "L" : "M", x + (px ? shaftExtension + px * headScale : 0), y + (mirror ? 1 - py : py) * h]),
     ["Z"],
   ]);
 }
 
-export function landmarkArrowPart(key, line, width) {
-  const [[x, y], [headX]] = line;
-  const contourPaths = landmarkArrowPaths(x, y - width / 2, width, headX - x);
-  return { key, label: "著名地点の矢印", landmarkArrow: true, line, baseWidth: width, baseAngle: 0,
-    head: [1, 0], tail: [-1, 0], headPointIndices: [4, 10], tailIndices: [0, 6],
+export function landmarkArrowPart(key, line, width, roadside = false) {
+  const [[x, y], [headX, headY]] = line;
+  const span = Math.hypot(headX - x, headY - y);
+  const ux = (headX - x) / (span || 1), uy = (headY - y) / (span || 1);
+  const contourPaths = landmarkArrowPaths(0, -width / 2, width, span, roadside ? roadsideArrowHalf : landmarkArrowHalf)
+    .map(path => path.map(([command, px, py]) =>
+      command === "Z" ? ["Z"] : [command, x + ux * px - uy * py, y + uy * px + ux * py]));
+  return { key, label: "著名地点の矢印", landmarkArrow: true, roadside, line, baseWidth: width, baseAngle: 0,
+    head: [ux, uy], tail: [-ux, -uy], headPointIndices: [4, 10], tailIndices: [0, 6],
     contourPaths, points: drawContours(contourPaths).points };
 }
 
@@ -598,6 +664,64 @@ const placeSamples = {
   11: ["北海道大学総合博物館前", "Hokkaido University Museum"],
   12: ["札幌市青少年科学館正面前", "Sapporo Science Center"],
 };
+
+export const landmarkPanelDefault = "drawing-114-a-a3-3";
+
+// Coordinates follow the dimension chains on the corresponding PDF sheets.
+// A row gives the first cell's left/top, cell width, count, pitch, optional arrow, and optional pictogram.
+const landmarkPanels = [
+  ["a1-2", "A-1", 45, 900, 500, 200, [[170, 80, 200, 2, 360]]],
+  ["a1-3", "A-1", 45, 900, 500, 200, [[110, 80, 200, 3, 240]]],
+  ["a2", "A-2", 45, 1100, 500, 200, [[90, 80, 200, 4, 240]]],
+  ["a5", "A-5", 45, 1400, 500, 200, [[120, 80, 200, 5, 240]]],
+  ["a3-2", "A-3", 49, 1200, 500, 200, [[160, 80, 200, 2, 360, [840, 1100]]]],
+  ["a3-3", "A-3", 49, 1200, 500, 200, [[100, 80, 200, 3, 240, [840, 1100]]]],
+  ["a11", "A-11", 55, 1200, 900, 200, [[100, 80, 200, 3, 240, [840, 1100]], [420, 480, 200, 2, 480, [360, 100]]]],
+  ["a12", "A-12", 54, 1300, 900, 200, [[510, 80, 200, 3, 240, null, ["train", 110]], [510, 480, 200, 2, 480, null, ["bus", 110]]]],
+  ["a13", "A-13", 55, 1400, 900, 200, [[80, 80, 200, 4, 240, [1060, 1320]], [80, 480, 200, 3, 360, [1060, 1320]]]],
+  ["a14", "A-14", 54, 1500, 900, 200, [[490, 80, 200, 4, 240, null, ["train", 90]], [490, 480, 200, 3, 360, null, ["bus", 90]]]],
+  ["b3-2", "B-3", 82, 1800, 800, 300, [[235, 145, 300, 2, 550, [1260, 1650]]]],
+  ["b3-3", "B-3", 82, 1800, 800, 300, [[150, 145, 300, 3, 360, [1260, 1650]]]],
+  ["b19", "B-19", 91, 1800, 1400, 300, [[150, 130, 300, 3, 360, [1260, 1650]], [630, 760, 300, 2, 720, [540, 150]]]],
+  ["b21", "B-21", 92, 2100, 1400, 300, [[120, 130, 300, 4, 360, [1590, 1980]], [120, 760, 300, 3, 540, [1590, 1980]]]],
+  ["b25", "B-25", 93, 2500, 1400, 300, [[620, 130, 300, 5, 360, [530, 140]], [140, 760, 240, 6, 300, [1970, 2360]]]],
+];
+for (const [key, model, page, width, height, h, rows] of landmarkPanels) {
+  const id = `drawing-114-a-${key}`;
+  const items = [], arrows = [], textLayouts = {}, symbolBoxes = [];
+  rows.forEach(([left, top, cellWidth, count, pitch, ends, icon], index) => {
+    const span = (count - 1) * pitch + cellWidth;
+    const romanTop = top + 1.2 * h;
+    const [place, roman] = icon
+      ? (icon[0] === "train" ? { 3: ["札幌駅", "Sapporo Sta."], 4: ["新札幌駅", "Shin-Sapporo Sta."] }
+        : { 2: ["バス", "Buses"], 3: ["バス停", "Bus Stop"] })[count]
+      : index === 1 && count === 3 ? ["札幌駅", "Sapporo Sta."] : placeSamples[count];
+    const name = drawingPlace(`landmark-${index + 1}`, place, roman, left + span / 2, top, h / 3, h / 5);
+    items.push(name);
+    textLayouts[name.id] = { ja: [[left, top, cellWidth, h, count, pitch]], roman: [[left, romanTop, span, h / 2]] };
+    if (icon) {
+      const [kind, iconLeft] = icon;
+      const size = 1.7 * h;
+      items.push({ id: `landmark-icon-${index + 1}`, kind, size: size / 3, x: iconLeft + size / 2, y: top + size / 2 });
+      symbolBoxes.push([iconLeft, top, size, size]);
+    }
+    if (ends) {
+      const arrowY = top + h / 2;
+      arrows.push(landmarkArrowPart(`landmark-direction-${index + 1}`, ends.map(x => [x, arrowY]), h));
+      // Figure 20 adds a distance below the direction arrow.
+      const distance = signLabel(`landmark-distance-${index + 1}`, index ? "500m" : "2km",
+        (ends[0] + ends[1]) / 2, romanTop + h / 4, h / 3, { distanceDigits: false });
+      items.push(distance);
+      textLayouts[distance.id] = { ja: [[Math.min(...ends), romanTop, Math.abs(ends[1] - ends[0]), h / 2]] };
+    }
+  });
+  dimensionedTemplate(id, "114-A", "著名地点", width, height, page, items, ...arrows);
+  Object.assign(templates[id], {
+    archived: id !== landmarkPanelDefault, boardColor: "#ffffff", landmarkFrame: h / 10,
+    landmarkLayout: { model, rows: rows.length, counts: rows.map(row => row[3]), symbolBoxes }, textLayouts,
+  });
+}
+
 for (const h of [100, 200]) {
   for (let n = 2; n <= 12; n++) {
     const width = Math.round(h * (1.2 * n + 5.2));
@@ -620,23 +744,22 @@ for (const h of [100, 200]) {
 for (const [key, source] of Object.entries(dimensionedRoutes)) {
   const id = `drawing-${key}`, code = key.toUpperCase();
   const [x, y] = source.center;
-  dimensionedTemplate(id, code, "国道番号", source.width, source.height, 64, [
+  dimensionedTemplate(id, code, "国道番号", source.width, source.height, key === "118-c" ? 65 : 64, [
     { id: "route-national", kind: "route", route: "national", number: "2", x, y, routeDrawing: key },
   ]);
   Object.assign(templates[id], { transparent: true, plateArtwork: source.plate, plateColor: "#d04750" });
 }
 
-// 119-A/B/C road-name boards: the strip outline and text remain editable.
-dimensionedTemplate("drawing-119-a", "119-A", "道路通称名（A-36）", 800, 240, 67, [
-  { id: "street-name", kind: "roadname", place: "青山通り", roman: "Aoyama-dori", x: 400, y: 197, size: 240 / 195 * 100, roadLength: 650, roadTips: "right", roadnameDrawing: "119-a" },
-]);
-dimensionedTemplate("drawing-119-b", "119-B", "道路通称名（A-36）", 800, 240, 67, [
-  { id: "street-name", kind: "roadname", place: "地名", roman: "Romaji", x: 400, y: 197, size: 240 / 195 * 100, roadLength: 650, roadnameDrawing: "119-b" },
-]);
-dimensionedTemplate("drawing-119-c", "119-C", "道路通称名（A-38）", 200, 800, 67, [
-  { id: "street-name", kind: "roadname", place: "青山通り", x: 100, y: 464, size: 200 / 195 * 100, roadLength: 780, roadAngle: 90, roadnameDrawing: "119-c" },
-]);
-for (const id of ["drawing-119-a", "drawing-119-b", "drawing-119-c"]) templates[id].transparent = true;
+for (const key of ["119-a", "119-b", "119-c"]) {
+  const id = `drawing-${key}`, vertical = key === "119-c";
+  const { width, height, paths } = dimensionedRoadnames[key];
+  const x = key === "119-a" ? 365 : width / 2;
+  dimensionedTemplate(id, key.toUpperCase(), vertical ? "道路通称名（A-38）" : "道路通称名（A-36）", width, height, 67, [
+    { ...drawingPlace("street-name", vertical ? "大沼公園" : "地名", vertical ? "" : "Romaji", x, vertical ? 400 : 40, 100 / 3, 30),
+      landmarkWidth: vertical ? 150 : 490, verticalPlace: vertical },
+  ]);
+  Object.assign(templates[id], { transparent: true, roadnameBase: paths });
+}
 
 // 124/125 stop-sign formats A/B/C.  These are set to the drawing's exact
 // external dimensions; icon and wording are ordinary editable objects.
@@ -700,8 +823,8 @@ dimensionedTemplate("drawing-climbing-lane-b70", "117の2-A", "登坂車線（B-
 dimensionedTemplate("drawing-regulation-b72", "交通規制区間", "交通規制区間（B-72）", 1500, 1500, 162, [
   drawingLabel("regulation-condition", "異常気象時", 750, 300, 200),
   drawingLabel("regulation-title", "通行規制区間", 750, 650, 300),
-  drawingLabel("regulation-start", "起点", 500, 1100, 250),
-  drawingLabel("regulation-end", "終点", 1000, 1100, 250),
+  drawingLabel("regulation-start", "起", 500, 1100, 250),
+  drawingLabel("regulation-end", "点", 1000, 1100, 250),
 ]);
 
 function namedPlateItems(main, sub) {
@@ -719,18 +842,22 @@ dimensionedTemplate("drawing-pass-name-b73", "峠名", "峠名（B-73）", 1700,
   signRule("panel-divider", [0, 710], [1700, 710]));
 
 dimensionedTemplate("drawing-tunnel-name-b74", "トンネル名", "トンネル名（B-74）", 2300, 1200, 164, [
-  drawingPlace("tunnel-name", "中山トンネル", "Nakayama Tunnel", 1150, 400),
+  signLabel("text-tunnel-name", "新忍路", 637, 250, 190, { spacing: 42 }),
+  signLabel("text-tunnel-suffix", "トンネル", 1699, 275, 141, { spacing: 16 }),
+  signLabel("text-tunnel-name-roman", "Shin'oshoro", 637, 535, 84),
+  signLabel("text-tunnel-suffix-roman", "Tunnel", 1699, 535, 84),
   drawingLabel("tunnel-length", "延長", 525, 975, 250),
   drawingLabel("distance-length", "850 m", 1500, 950, 300),
 ]);
 
 dimensionedTemplate("drawing-roadside-station-b76", "道の駅", "道の駅（B-76）", 2700, 1100, 165, [
   drawingLabel("roadside-station-title", "道の駅", 1605, 300, 300),
-  drawingLabel("roadside-station-place", "地名", 1605, 805, 250),
-  drawingLabel("roadside-station-distance", "2km", 2300, 805, 220),
+  drawingPlace("roadside-station-place", "三木", "Miki", 1475, 770),
+  drawingLabel("roadside-station-distance", "2Km", 2300, 805, 220),
   { id: "roadside-station-icon", kind: "roadside", x: 495, y: 550, size: 240 },
 ], signRule("roadside-station-title-rule", [945, 410], [1935, 410]),
-   arrowPart("straight", [[2380, 575], [2380, 150]], 90, 90));
+   landmarkArrowPart("straight", [[2325, 605], [2325, 125]], 300, true));
+templates["drawing-roadside-station-b76"].lineFrame = { ...frames.line, inset: 35, radius: 24, strokeWidth: 12 };
 const tunnelSymbol = [
   [["M",0,240],["L",0,112],["C",0,32,76,0,150,0],["C",224,0,300,32,300,112],
     ["L",300,270],["L",0,270],["L",0,250],["L",275,260],["L",275,190],["L",0,216],["Z"]],
@@ -791,13 +918,12 @@ dimensionedTemplate("drawing-chain-area-a71", "チェーン着脱場", "チェ�
 ], arrowPart("straight", [[300, 820], [300, 120]], 75, 75));
 dimensionedTemplate("drawing-chain-area-b75", "チェーン着脱場", "チェーン着脱場（B-75）", 1250, 420, 158, [
   drawingLabel("chain-area-label", "チェーン", 850, 210, 150),
-  arrowPart("right", [[1020, 210], [1180, 210]], 45, 45),
-]);
+], arrowPart("right", [[1020, 210], [1180, 210]], 45, 45));
 
 for (const [id, reference] of Object.entries({
   "drawing-106-a-b22": "106-a-layout",
   "drawing-116-2": "116-2-layout", "drawing-116-3": "116-3-layout", "drawing-116-4": "116-4-layout",
-  "drawing-118-b": "118-b-layout",
+  "drawing-118-b": "118-b-layout", "drawing-118-c": "118-c-layout",
   "drawing-119-a": "119-a-layout", "drawing-119-b": "119-b-layout", "drawing-119-c": "119-c-layout",
   "drawing-bridge-name-b73": "bridge-b73", "drawing-pass-name-b73": "pass-b73",
   "drawing-tunnel-name-b74": "tunnel-b74", "drawing-roadside-station-b76": "roadside-b76",
@@ -815,3 +941,20 @@ for (const id of [
   "drawing-tunnel-entrance-b78", "drawing-tunnel-radio-b78", "drawing-tunnel-exit-b79",
   "drawing-chain-area-a71", "drawing-chain-area-b75",
 ]) templates[id].archived = true;
+
+export const drawingTextProfiles = Object.create(null);
+for (const [id, template] of Object.entries(templates)) {
+  const layouts = template.textLayouts ?? drawingTextLayouts[template.layoutReference];
+  if (!layouts) continue;
+  for (const item of template.layouts.cross.items) {
+    const profile = layouts[item.id];
+    if (!profile) continue;
+    // The two five-character 114-B plates share a drawing at different scales.
+    const factor = template.capsuleModule ? template.capsuleModule / 100 : 1;
+    item.drawingTextPreset = `${id}/${item.id}`;
+    drawingTextProfiles[item.drawingTextPreset] = {
+      ...profile, factor, x: item.x, y: item.y, size: item.size, spacing: item.spacing,
+      lineGap: item.lineGap,
+    };
+  }
+}

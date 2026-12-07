@@ -1,4 +1,4 @@
-import { boardBlues, bridgeDefaults, defaultBoardBlue, directions, expresswayPanel, frames, guidanceTextPresets, isPlainTextFigure, junctions, specialRoadLabels, templates, pictogramPaths } from "./templates.js";
+import { boardBlues, bridgeDefaults, defaultBoardBlue, directions, drawingTextProfiles, expresswayPanel, frames, guidanceTextPresets, isPlainTextFigure, junctions, specialRoadLabels, templates, pictogramPaths } from "./templates.js";
 import { shields } from "./route-art.js";
 import { drawingRoadnames } from "./standard-contours.js";
 import { routes as dimensionedRoutes, roadnames as dimensionedRoadnames } from "./dimensioned-sign-art.js";
@@ -51,6 +51,7 @@ function readItem(value) {
   const item = { id, kind, x, y, dx: Number.isFinite(value.dx) ? value.dx : 0, dy: Number.isFinite(value.dy) ? value.dy : 0,
     size: normalizeSize(kind, value.size), hidden: value.hidden === true };
   if (has(latinFontNames, value.latinFont)) item.latinFont = value.latinFont;
+  if (has(drawingTextProfiles, value.drawingTextPreset)) item.drawingTextPreset = value.drawingTextPreset;
   if (Number.isFinite(value.figureScale) && value.figureScale >= minFigureScale && value.figureScale !== 1) item.figureScale = value.figureScale;
   if (kind === "enclosure") return { ...readTextBoxStyle(value, item), boxPaddingX: 0, boxPaddingY: 0, boxFillMode: "transparent" };
   if (kind === "specimen") {
@@ -61,6 +62,7 @@ function readItem(value) {
   }
   if (kind === "text" || kind === "distance" || kind === "label") item.widthScale = normalizeTextWidth(value.widthScale);
   if (isPlainTextFigure(kind)) {
+    if (Number.isFinite(value.spacing)) item.spacing = Math.max(-100, Math.min(400, value.spacing));
     if (kind === "textbox") readTextBoxStyle(value, item);
     if (kind === "label" && value.distanceDigits === false) item.distanceDigits = false;
     else if (kind === "label" && (value.distanceDigits === true || /^distance(?:-|$)/.test(id))) item.distanceDigits = true;
@@ -82,8 +84,9 @@ function readItem(value) {
     }
   }
   if (kind === "text") {
+    if (value.verticalPlace === true) item.verticalPlace = true;
     if (Number.isFinite(value.landmarkWidth) && value.landmarkWidth > 0) item.landmarkWidth = value.landmarkWidth;
-    if (Number.isFinite(value.lineGap) && value.lineGap >= 0) item.lineGap = value.lineGap;
+    if (Number.isFinite(value.lineGap)) item.lineGap = value.lineGap;
     for (const key of ["japaneseWidthScale", "romanWidthScale"]) {
       const width = normalizeTextWidth(value[key]);
       if (width !== 100) item[key] = width;
@@ -104,13 +107,13 @@ function readItem(value) {
   }
   if (kind === "bridge") {
     if (Number.isFinite(value.bridgeLength)) item.bridgeLength = Math.max(bridgeDefaults.minLength, value.bridgeLength);
-    if (Number.isFinite(value.bridgeWidth)) item.bridgeWidth = Math.max(bridgeDefaults.minWidth, value.bridgeWidth);
+    if (Number.isFinite(value.bridgeWidth) && value.bridgeWidth > 0) item.bridgeWidth = value.bridgeWidth;
     const { layout, key } = value.bridgeRoad ?? {};
     if (typeof layout === "string" && /^[a-z-]+\/[a-z-]+$/.test(layout) &&
         typeof key === "string" && /^[a-z][a-z0-9-]*$/.test(key)) item.bridgeRoad = { layout, key };
     return item;
   }
-  if (kind === "text" || kind === "roadname" || kind === "expressway") return { ...item, place: text(value.place), roman: text(value.roman),
+  if (kind === "text" || kind === "roadname" || kind === "expressway") return { ...item, place: text(value.place), roman: item.verticalPlace ? "" : text(value.roman),
     subtitle: text(value.subtitle),
     spacing: Number.isFinite(value.spacing) ? Math.max(-100, Math.min(400, value.spacing)) : null };
   if (kind === "distance") {
@@ -128,8 +131,15 @@ function readItem(value) {
   return { ...item, route, number, autoSize };
 }
 
-export function starterItems(template, previous) {
-  const items = (template.items ?? []).map(readItem);
+export function starterItems(template, previous, { randomPlaces = false } = {}) {
+  const usedPlaces = new Set();
+  const items = (template.items ?? []).map(item => {
+    if (!randomPlaces || !item.placeChoices) return readItem(item);
+    const choices = item.placeChoices.filter(([place]) => !usedPlaces.has(place));
+    const [place, roman] = choices[Math.floor(Math.random() * choices.length)];
+    usedPlaces.add(place);
+    return readItem({ ...item, place, roman });
+  });
   for (const [direction, { x, y, shieldX, shieldY, textSize }] of Object.entries(template.positions)) {
     const defaults = directions[direction];
     const saved = previous?.[direction];
@@ -215,6 +225,47 @@ function readAddedRoad(value) {
   return { x: 1400, y: 1100 };
 }
 
+function splitLegacyTunnelName(entry, layout, alreadySplit) {
+  if (entry?.kind !== "text" || !["text-tunnel-name", "text-tunnel-suffix"].includes(entry.id)) return [entry];
+  const [name, suffix, nameRoman, suffixRoman] = layout.items ?? [];
+  if (suffix?.id !== "text-tunnel-suffix") return [entry];
+  const size = normalizeSize("text", entry.size);
+  const place = text(entry.place), roman = text(entry.roman);
+
+  function labels(japanese, latin, japaneseValue, latinValue, oldX, oldSize, oldSpacing, oldGap) {
+    const position = {
+      dx: entry.x - oldX + (entry.dx ?? 0),
+      dy: entry.y - 400 + (entry.dy ?? 0),
+      hidden: entry.hidden,
+      latinFont: entry.latinFont,
+    };
+    const factor = size / oldSize;
+    const width = specific => normalizeTextWidth((entry.widthScale ?? 100) * (specific ?? 100) / 100);
+    return [
+      { ...japanese, ...position, place: japaneseValue, size: japanese.size * factor,
+        widthScale: width(entry.japaneseWidthScale), spacing: japanese.spacing + (entry.spacing ?? oldSpacing) - oldSpacing },
+      { ...latin, ...position, place: latinValue, size: latin.size * factor, widthScale: width(entry.romanWidthScale),
+        dy: position.dy + ((entry.lineGap ?? oldGap) - oldGap) * size / 100 },
+    ];
+  }
+
+  const updatedName = value => value === "中山" ? name.place : value;
+  const updatedRoman = value => value === "Nakayama" ? nameRoman.place : value;
+  if (entry.id === suffix.id) {
+    return labels(suffix, suffixRoman, place, roman, 1699, 250 / 3, 25, 72);
+  }
+  if (alreadySplit) {
+    return labels(name, nameRoman, updatedName(place), updatedRoman(roman), 640, 100, 60, 60);
+  }
+
+  const placeParts = /^(.*?)(?:<size=83\.333333>トンネル<\/size>|トンネル)$/su.exec(place);
+  const romanParts = placeParts && /^(.*?)[ \t]+(Tunnel)$/i.exec(roman);
+  const nameLabels = labels(name, nameRoman, updatedName(placeParts?.[1] ?? place),
+    updatedRoman(romanParts?.[1] ?? roman), 1150, 100, 60, 60);
+  if (!placeParts) return nameLabels;
+  return [...nameLabels, ...labels(suffix, suffixRoman, suffix.place, romanParts?.[2] ?? "", 1150, 100, 60, 60)];
+}
+
 export function restoreEditor(saved) {
   if (saved === undefined) {
     try {
@@ -235,14 +286,17 @@ export function restoreEditor(saved) {
       const key = layoutKey(id, junction);
       const layout = templates[id].layouts[junction];
       const legacy = oldDrawing ? layout.legacyParts : undefined;
+      const oldDirectionCount = !saved?.directionRoadToolsVersion && junction === "cross"
+        ? templates[id].directionLayout?.roads.length : undefined;
+      const addedPresetArcs = oldDirectionCount === undefined ? 0 : layout.arrows.length - oldDirectionCount;
       const updatedIndices = index => legacy
         ? legacy[index] ?? [index + layout.arrows.length - legacy.length]
-        : [index];
-      if (legacy && savedTransforms[key]) {
+        : [addedPresetArcs && index >= oldDirectionCount ? index + addedPresetArcs : index];
+      if ((legacy || addedPresetArcs) && savedTransforms[key]) {
         arrowTransforms[key] = Object.fromEntries(Object.entries(savedTransforms[key]).flatMap(([index, settings]) => {
           const destinations = updatedIndices(Number(index));
           if (!Array.isArray(destinations)) return [];
-          return destinations.map(next => [next, Number(index) === 0 && settings
+          return destinations.map(next => [next, legacy && Number(index) === 0 && settings
             ? migrateDrawingTransform(layout, next, settings) : settings]);
         }));
       }
@@ -265,8 +319,11 @@ export function restoreEditor(saved) {
         const destinations = updatedIndices(Number(index[1]));
         return typeof destinations === "string" ? [destinations] : destinations.map(next => `arrow-${next}`);
       }))];
-      const entries = saved?.layouts?.[key];
+      let entries = saved?.layouts?.[key];
       if (Array.isArray(entries)) {
+        if (id === "drawing-tunnel-name-b74" && saved.tunnelTextItemsVersion !== 2) {
+          entries = entries.flatMap(entry => splitLegacyTunnelName(entry, layout, saved.tunnelTextItemsVersion === 1));
+        }
         const items = new Map();
         for (let entry of entries) {
           const landmark = templates[id].capsuleModule && entry?.id === "place-name" &&
@@ -276,11 +333,31 @@ export function restoreEditor(saved) {
             entry = { ...landmark, place: defaultName ? landmark.place : entry.place,
               roman: defaultName ? landmark.roman : "", dx: entry.dx, dy: entry.dy, hidden: entry.hidden };
           }
+          if (id === "drawing-roadside-station-b76" && entry?.id === "roadside-station-place") {
+            const field = layout.items.find(item => item.id === "text-roadside-station-place");
+            const place = entry.place === "地名" ? field.place : entry.place;
+            entry = { ...field, place, roman: place === field.place ? field.roman : "",
+              dx: entry.dx, dy: entry.dy, hidden: entry.hidden, latinFont: entry.latinFont };
+          }
           const initial = entry && layout.items?.find(item => item.id === entry.id);
+          if (initial?.drawingTextPreset && entry.kind === initial.kind) {
+            entry = { ...entry, drawingTextPreset: initial.drawingTextPreset };
+          }
           if (templates[id].plateArtwork && entry?.id === "route-color-panel") continue;
-          if (id === "drawing-119-b" && entry?.id === "street-name" &&
-              entry.place === "青山通り" && entry.roman === "Aoyama-dori") {
-            entry = { ...entry, place: "地名", roman: "Romaji" };
+          if (templates[id].roadnameBase && entry?.id === "street-name" && entry.kind === "roadname") {
+            const field = layout.items.find(item => item.id === "text-street-name");
+            const sample = entry.place === "青山通り" && (!entry.roman || entry.roman === "Aoyama-dori");
+            entry = { ...field, dx: entry.dx, dy: entry.dy, hidden: entry.hidden, latinFont: entry.latinFont,
+              place: sample ? field.place : entry.place, roman: sample ? field.roman : entry.roman };
+          }
+          if (id === "drawing-119-c" && entry?.id === "text-street-name" && entry.kind === "text") {
+            const field = layout.items?.find(item => item.id === entry.id);
+            if (field) entry = { ...entry, verticalPlace: true, roman: "",
+              place: !saved.sampleLabelsVersion && entry.place === "地名" ? field.place : entry.place };
+          }
+          if (!saved.sampleLabelsVersion && id === "drawing-roadside-station-b76" &&
+              entry?.id === "roadside-station-distance" && entry.place === "2km") {
+            entry = { ...entry, place: "2Km" };
           }
           if (initial?.routeDrawing && !entry.routeDrawing) {
             entry = { ...entry, routeDrawing: initial.routeDrawing, x: initial.x, y: initial.y,
@@ -294,10 +371,22 @@ export function restoreEditor(saved) {
               (entry?.kind === "distance" && entry.id === "distance" && templates[id].distance?.distanceDigits === false)) {
             entry = { ...entry, distanceDigits: false };
           }
-          if (id === "drawing-106-a-b22" && !entry.dx && !entry.dy) {
-            if (entry.id === "route-national" && entry.x === 355 && entry.y === 770) entry = { ...entry, y: 700 };
-            if (["text-north", "text-south"].includes(entry.id) && entry.x === 1045) entry = { ...entry, x: 1275 };
-            if (["distance-north", "distance-south"].includes(entry.id) && entry.x === 2095) entry = { ...entry, x: 2045 };
+          if (templates[id].distanceLayout && initial) {
+            if (entry.kind === "text" && !entry.landmarkWidth) {
+              entry = { ...entry, x: initial.x, y: initial.y, landmarkWidth: initial.landmarkWidth,
+                lineGap: entry.lineGap === 60 ? initial.lineGap : entry.lineGap ?? initial.lineGap };
+            }
+            if (entry.kind === "label" && initial.distanceUnitRight &&
+                (entry.x === templates[id].width - 155 || (id === "drawing-route-confirmation" && entry.x === 2575))) {
+              entry = { ...entry, x: initial.x, y: initial.y };
+            }
+            if (entry.id === "route-national" && entry.x === 355) {
+              entry = { ...entry, x: initial.x, y: initial.y, figureScale: initial.figureScale };
+            }
+          }
+          if (id === "drawing-118-c" && initial?.routeDrawing === "118-c" && entry.routeDrawing === "118-c" &&
+              (Math.abs(entry.x - 569.1282) < 0.01 || Math.abs(entry.x - 630.8742) < 0.01)) {
+            entry = { ...entry, x: initial.x, y: initial.y };
           }
           if (!initial && templates[id].drawingPage && entry?.kind === "textbox" && !entry.place?.trim() &&
               /^(?:destination-(?:north|south)-|name-cell-|name-rule$|distance-cell$|symbol-frame$|tunnel-(?:name-|distance-|lower-|entry-lamp$|mouth$)|radio-symbol-frame$|roadside-station-icon-frame$|chain-symbol-cell$)/.test(entry.id)) continue;
@@ -353,7 +442,10 @@ export function restoreEditor(saved) {
     textPresets,
     layerVersion: 1,
     drawingRoadVersion: 1,
+    directionRoadToolsVersion: 1,
     enclosureVersion: 1,
+    tunnelTextItemsVersion: 2,
+    sampleLabelsVersion: 1,
     arrowLengths: saved?.arrowLengths && typeof saved.arrowLengths === "object" ? saved.arrowLengths : {},
     arrowTransforms,
     boardSizes: saved?.boardSizes && typeof saved.boardSizes === "object" ? saved.boardSizes : {},

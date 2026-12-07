@@ -17,7 +17,7 @@ export function drawContours(paths, transform = point => point) {
   return { d, points };
 }
 
-function sampleContour(commands) {
+export function sampleContour(commands) {
   const outline = [];
   for (const [kind, ...coords] of commands) {
     if (kind === "Z") continue;

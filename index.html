@@ -29,6 +29,15 @@
         <label id="landmark-count-control" hidden>著名地点の文字数
           <select id="landmark-count"></select>
         </label>
+        <label id="distance-layout-control" hidden>106-Aの行数と板面幅
+          <select id="distance-layout"></select>
+        </label>
+        <label id="landmark-layout-control" hidden>114-Aの行数と板面寸法
+          <select id="landmark-layout"></select>
+        </label>
+        <label id="direction-layout-control" hidden>108系の設計図と板面寸法
+          <select id="direction-layout"></select>
+        </label>
         <button id="download" class="primary" type="button" disabled>SVGを保存</button>
       </div>
     </div>
@@ -118,6 +127,7 @@
       </div>
       <details class="reference-panel">
         <summary>設計図・実写画像を重ねる</summary>
+        <div class="reference-options">
         <button id="reference-layout" class="secondary" type="button" hidden>レイアウト図を重ねる</button>
         <a id="reference-layout-sheet" target="_blank" rel="noopener" hidden>寸法入りの図面を開く</a>
         <label class="reference-file">実写画像<input id="reference-file" type="file" accept="image/*"></label>
@@ -130,14 +140,21 @@
           </div>
         </div>
         <p id="reference-status" class="feedback" role="status"></p>
+        </div>
       </details>
       <p id="font-status" class="feedback" role="status">書体を読み込んでいます。</p>
     </section>
     <section class="editor-panel panel" aria-labelledby="editor-title">
       <header class="panel-heading">
         <h2 id="editor-title">標識を編集</h2>
+        <div class="editor-pages-nav" id="editor-pages-nav" role="group" aria-label="編集パネル">
+          <button type="button" class="secondary" data-editor-page="board" aria-controls="board-controls" aria-pressed="true">板面</button>
+          <button type="button" class="secondary" data-editor-page="item" aria-controls="item-controls" aria-pressed="false">項目</button>
+          <button type="button" class="secondary" data-editor-page="layers" aria-controls="layer-controls" aria-pressed="false">レイヤー</button>
+        </div>
       </header>
-      <div class="board-controls">
+      <div class="editor-pages">
+      <div class="board-controls" id="board-controls">
         <div class="field-grid">
           <label>外枠<select id="frame"></select></label>
           <label>板面の幅<span class="unit"><input id="board-width" type="number" min="2800" max="10000" step="100"><span>mm</span></span></label>
@@ -163,6 +180,8 @@
           <label>右矢印の伸縮量<span class="unit"><input id="arrow-right" type="number" step="10" min="-200"><span>mm</span></span></label>
           <label hidden>斜め右矢印の伸縮量<span class="unit"><input id="arrow-diagonal" type="number" step="10" min="-200"><span>mm</span></span></label>
         </div>
+      </div>
+      <div class="item-picker" id="item-controls">
         <label>編集する項目<select id="selection"></select></label>
         <p id="selection-hint">Shiftを押すか「複数選択」を使って項目を選べます。</p>
       </div>
@@ -177,7 +196,7 @@
           <div class="editor-actions"><button id="apply-road-join" class="primary" type="button">接続を確定</button><button id="cancel-road-join" class="secondary" type="button">キャンセル</button></div>
         </div>
       </section>
-      <section class="layer-section" aria-labelledby="layers-heading">
+      <section class="layer-section" id="layer-controls" aria-labelledby="layers-heading">
         <div class="position-heading">
           <h3 id="layers-heading">レイヤー</h3>
           <div class="layer-actions">
@@ -200,11 +219,8 @@
           <div id="text-fields" class="field-grid">
             <label>地名・テキスト<input id="place" type="text" autocomplete="off"></label>
             <label>ローマ字<input id="roman" type="text" autocomplete="off" spellcheck="false"></label>
-            <label>漢字の字間
-              <span class="unit"><input id="letter-spacing" type="number" min="-100" max="400" step="1" placeholder="自動"><span>mm</span></span>
-            </label>
             <label>日本語とローマ字の行間
-              <span class="unit"><input id="line-gap" type="number" min="0" step="0.1" inputmode="decimal"><span>mm</span></span>
+              <span class="unit"><input id="line-gap" type="number" step="0.1" inputmode="decimal"><span>mm</span></span>
             </label>
             <label>日本語の横幅
               <span class="unit"><input id="japanese-width" type="number" min="25" max="200" step="1" inputmode="numeric"><span>%</span></span>
@@ -216,6 +232,14 @@
           </div>
           <label id="single-text-field" hidden>文字<input id="single-text" type="text" autocomplete="off" spellcheck="false"></label>
           <label id="box-text-field" hidden>テキストボックスの文字<textarea id="box-text" rows="3" autocomplete="off" spellcheck="false"></textarea></label>
+          <label id="letter-spacing-field">日本語の字間
+            <span class="unit"><input id="letter-spacing" type="number" min="-100" max="400" step="1" placeholder="自動"><span>mm</span></span>
+          </label>
+          <details id="text-markup-help" class="font-loader" hidden>
+            <summary>文字の一部だけサイズ・字間を変える</summary>
+            <p><code>&lt;size=60&gt;トンネル&lt;/size&gt;</code> で囲んだ文字を60%に、<code>&lt;spacing=20&gt;中山&lt;/spacing&gt;</code> でその部分の字間を20 mm広げます。負の値で字間を詰められます。</p>
+            <p><code>&lt;width=80%&gt;中山&lt;/width&gt;</code> で横幅を80%、<code>&lt;height=90%&gt;中山&lt;/height&gt;</code> で高さを90%にします。タグは入れ子にでき、倍率は掛け合わせます。</p>
+          </details>
           <div id="expressway-fields" hidden>
             <label>編集する部分<select id="expressway-part"><option value="">緑の外枠</option><option value="code">路線番号</option><option value="name">道路名</option><option value="subtitle">英語表記</option></select></label>
             <div class="field-grid">
@@ -323,6 +347,7 @@
         </label>
         <button id="remove-arrow" class="secondary" type="button">矢印を削除</button>
       </section>
+      </div>
     </section>
   </main>
   <dialog id="reference-dialog" aria-labelledby="reference-title">
