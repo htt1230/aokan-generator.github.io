@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f2f5fa">
+  <title>バス停作成 | 青看板ジェネレーター</title>
+  <meta name="description" content="北海道のバス停標識をブラウザーで作成。標識本体を選び、停留所名やローマ字、字間を調整してPNGで保存できます。">
+  <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml" sizes="any">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./assets/opentype.min.js" defer></script>
+  <script type="module" src="./bus-stop.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">↟</span>
+        <h1>バス停作成</h1>
+      </div>
+      <a href="./">新規作成一覧へ戻る</a>
+    </div>
+  </header>
+  <main class="bus-stop-page">
+    <div class="bus-stop-workspace">
+      <div class="bus-stop-preview">
+        <canvas id="bus-stop-preview" width="1000" height="2000" role="img" aria-label="バス停標識のプレビュー"></canvas>
+      </div>
+      <div id="bus-stop-controls" class="bus-stop-controls">
+        <label>標識本体
+          <select id="bus-stop-body">
+            <option value="jhb">ジェイ・アール北海道バス</option>
+            <option value="cb">北海道中央バス</option>
+          </select>
+        </label>
+        <label>停留所セット<select id="bus-stop-name"></select></label>
+        <label>日本語<input id="bus-stop-ja" type="text" list="bus-stop-ja-list" maxlength="32" autocomplete="off"></label>
+        <datalist id="bus-stop-ja-list"></datalist>
+        <label>ローマ字<input id="bus-stop-roman" type="text" list="bus-stop-roman-list" maxlength="80" autocomplete="off" spellcheck="false"></label>
+        <datalist id="bus-stop-roman-list"></datalist>
+        <label class="bus-stop-toggle"><input id="bus-stop-show-roman" type="checkbox" checked> ローマ字を表示</label>
+        <label class="bus-stop-spacing">
+          <span>日本語の字間 <output id="bus-stop-ja-spacing-value" for="bus-stop-ja-spacing">0 px</output></span>
+          <input id="bus-stop-ja-spacing" type="range" min="-60" max="120" step="1" value="0">
+        </label>
+        <label class="bus-stop-spacing" id="bus-stop-roman-spacing-field">
+          <span>ローマ字の字間 <output id="bus-stop-roman-spacing-value" for="bus-stop-roman-spacing">0 px</output></span>
+          <input id="bus-stop-roman-spacing" type="range" min="-8" max="30" step="1" value="0">
+        </label>
+        <button id="bus-stop-reset-spacing" class="secondary" type="button" disabled>字間を自動に戻す</button>
+        <label class="bus-stop-toggle"><input id="bus-stop-frame" type="checkbox" checked> 外枠</label>
+        <label class="bus-stop-toggle"><input id="bus-stop-shade" type="checkbox" checked> 陰影</label>
+        <button id="save-bus-stop" class="primary" type="button" disabled>PNGを保存</button>
+        <p id="bus-stop-status" class="feedback" role="status"></p>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

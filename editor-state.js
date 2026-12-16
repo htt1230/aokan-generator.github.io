@@ -43,8 +43,7 @@ function readTextBoxStyle(value, item) {
 }
 
 function readItem(value) {
-  const isDrawingRoute = value?.kind === "route" && has(dimensionedRoutes, value.routeDrawing);
-  const validCoordinate = isDrawingRoute ? Number.isFinite : Number.isSafeInteger;
+  const validCoordinate = value?.kind === "route" ? Number.isFinite : Number.isSafeInteger;
   if (!value || !has(sizeLimits, value.kind) || typeof value.id !== "string" ||
       !/^[a-z0-9-]+$/.test(value.id) || !validCoordinate(value.x) || !validCoordinate(value.y)) return null;
   const { id, kind, x, y } = value;
@@ -87,10 +86,9 @@ function readItem(value) {
     if (value.verticalPlace === true) item.verticalPlace = true;
     if (Number.isFinite(value.landmarkWidth) && value.landmarkWidth > 0) item.landmarkWidth = value.landmarkWidth;
     if (Number.isFinite(value.lineGap)) item.lineGap = value.lineGap;
-    for (const key of ["japaneseWidthScale", "romanWidthScale"]) {
-      const width = normalizeTextWidth(value[key]);
-      if (width !== 100) item[key] = width;
-    }
+    const japaneseWidth = normalizeTextWidth(value.japaneseWidthScale);
+    if (japaneseWidth !== 100) item.japaneseWidthScale = japaneseWidth;
+    if (Number.isFinite(value.romanWidthScale)) item.romanWidthScale = normalizeTextWidth(value.romanWidthScale);
   }
   if (kind === "roadname" || kind === "bridge") {
     const angle = kind === "bridge" ? bridgeDefaults.angle : 0;
@@ -123,7 +121,8 @@ function readItem(value) {
     return { ...item, roman: text(value.roman) };
   }
   if (kind === "noentry" || Object.hasOwn(pictogramPaths, kind)) return item;
-  if (has(dimensionedRoutes, value.routeDrawing)) item.routeDrawing = value.routeDrawing;
+  if (value.routeDrawing === "standard" || has(dimensionedRoutes, value.routeDrawing)) item.routeDrawing = value.routeDrawing;
+  if (["outer", "inset", "none"].includes(value.routeBorder)) item.routeBorder = value.routeBorder;
   const route = has(shields, value.route) ? value.route : "national";
   const number = normalizeNumber(text(value.number), route);
   const autoSize = value.autoSize === true;
@@ -359,6 +358,10 @@ export function restoreEditor(saved) {
               entry?.id === "roadside-station-distance" && entry.place === "2km") {
             entry = { ...entry, place: "2Km" };
           }
+          if (!saved.roadsideTitleMarkupVersion && id === "drawing-roadside-station-b76" &&
+              initial?.id === "roadside-station-title" && entry.place === "道の駅") {
+            entry = { ...entry, place: initial.place };
+          }
           if (initial?.routeDrawing && !entry.routeDrawing) {
             entry = { ...entry, routeDrawing: initial.routeDrawing, x: initial.x, y: initial.y,
               size: entry.size === 55 || entry.size === 82.5 ? initial.size ?? 100 : entry.size };
@@ -372,6 +375,11 @@ export function restoreEditor(saved) {
             entry = { ...entry, distanceDigits: false };
           }
           if (templates[id].distanceLayout && initial) {
+            if (id === "drawing-106-a-3r-2200" && entry.kind === initial.kind) {
+              const oldY = { "text-north": 115, "text-middle": 650, "text-south": 1185,
+                "distance-1": 265, "distance-2": 800, "distance-3": 1335, "route-national": 965 };
+              if (entry.y === oldY[entry.id]) entry = { ...entry, y: initial.y };
+            }
             if (entry.kind === "text" && !entry.landmarkWidth) {
               entry = { ...entry, x: initial.x, y: initial.y, landmarkWidth: initial.landmarkWidth,
                 lineGap: entry.lineGap === 60 ? initial.lineGap : entry.lineGap ?? initial.lineGap };
@@ -430,6 +438,7 @@ export function restoreEditor(saved) {
   const id = has(templates, saved?.id) ? saved.id : "advance";
   return {
     ...(typeof saved?.projectName === "string" && saved.projectName.trim() ? { projectName: saved.projectName } : {}),
+    ...(typeof saved?.projectId === "string" && /^[a-f0-9]{32}$/.test(saved.projectId) ? { projectId: saved.projectId } : {}),
     id,
     junction: templateJunction(id, saved?.junction),
     frame: has(frames, saved?.frame) ? saved.frame : "line",
@@ -446,6 +455,7 @@ export function restoreEditor(saved) {
     enclosureVersion: 1,
     tunnelTextItemsVersion: 2,
     sampleLabelsVersion: 1,
+    roadsideTitleMarkupVersion: 1,
     arrowLengths: saved?.arrowLengths && typeof saved.arrowLengths === "object" ? saved.arrowLengths : {},
     arrowTransforms,
     boardSizes: saved?.boardSizes && typeof saved.boardSizes === "object" ? saved.boardSizes : {},

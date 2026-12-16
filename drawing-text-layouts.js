@@ -37,6 +37,15 @@ function distanceRows(wide, upper, lower) {
 export const drawingTextLayouts = {
   "106-a-layout": distanceRows(false, 115, 775),
   "106-a-b28-layout": distanceRows(true, 105, 760),
+  // B-31 (16-107). Each Roman line has its own 690 × 150 mm box.
+  "106-a-b31-layout": Object.fromEntries(["north", "middle", "south"].flatMap((name, index) => {
+    const top = 105 + index * 640;
+    return [
+      [`text-${name}`, { ja: [[700, top, 300, 300], [1090, top, 300, 300]],
+        roman: [[700, top + 360, 690, 150]], split: "cells", fitRoman: true }],
+      [`distance-${index + 1}`, metric([1480, top, 172.5, 300, 2], [1855, top + 150, 240, 150])],
+    ];
+  })),
   "114-b-layout": { "text-landmark": place([295, 43, 100, 100, 5, 120], [295, 163, 580, 50]) },
   "119-a-layout": { "text-street-name": place([122, 38, 100, 100, 4, 129], [122, 148, 488, 50]) },
   "119-b-layout": { "text-street-name": place([155, 38, 100, 100, 4, 129], [155, 147, 487, 50]) },
@@ -67,7 +76,7 @@ export const drawingTextLayouts = {
     "distance-length": metric([1270, 800, 170, 300, 3], [1810, 950, 240, 150]),
   },
   "roadside-b76": {
-    "roadside-station-title": label([1083, 122, 224, 225], [1360, 134, 224, 203], [1635, 122, 225, 225]),
+    "roadside-station-title": label([1083, 122, 224, 225], [1360, 123, 224, 225], [1635, 122, 225, 225]),
     "text-roadside-station-place": place([1100, 471, 300, 296, 2, 449], [1100, 821, 749, 151]),
     "roadside-station-distance": metric([2083, 671, 186, 301], [2295, 830, 269, 142]),
   },

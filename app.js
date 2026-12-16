@@ -8,6 +8,7 @@ import { setupReferenceImage } from "./reference-image.js";
 import { applyHelveticaSvg } from "./helvetica-font.js";
 import { contourPath, drawContours } from "./standard-contours.js";
 import { setupSignCatalog } from "./sign-catalog.js";
+import { setupSignOutput } from "./sign-output.js";
 
 const byId = id => document.getElementById(id);
 const controls = {
@@ -297,8 +298,10 @@ function travelHistory(backward) {
   endDrag();
   destination.push(snapshot());
   const target = source.pop();
+  const { projectId, projectName } = state;
   for (const key of Object.keys(state)) delete state[key];
   Object.assign(state, structuredClone(target.state));
+  if (projectId) Object.assign(state, { projectId, projectName });
   selectedArrow = null;
   clearSelection();
   if (state.selected) selectedIds.add(state.selected);
@@ -318,6 +321,7 @@ function travelHistory(backward) {
 byId("undo").addEventListener("click", () => travelHistory(true));
 byId("redo").addEventListener("click", () => travelHistory(false));
 document.addEventListener("keydown", event => {
+  if (event.target.closest?.(".project-dialog")) return;
   if (byId("editor-workspace").hidden || event.isComposing || !(event.ctrlKey || event.metaKey) || event.altKey) return;
   const key = event.key.toLowerCase();
   if (key !== "z" && key !== "y") return;
@@ -325,6 +329,7 @@ document.addEventListener("keydown", event => {
   travelHistory(key === "z" && !event.shiftKey);
 });
 document.addEventListener("input", event => {
+  if (event.target.closest?.(".project-dialog")) return;
   if (["INPUT", "TEXTAREA"].includes(event.target?.tagName)) history.group = `input:${event.target.id}:${state.selected}`;
 }, true);
 document.addEventListener("focusout", () => { history.group = null; history.lastGroup = null; }, true);
@@ -360,7 +365,10 @@ function showEditor(open) {
   byId("start-screen").hidden = open;
   byId("editor-workspace").hidden = !open;
   byId("editor-toolbar").hidden = !open;
+  byId("project-tabs").hidden = open;
+  byId("skip-to-content").href = open ? "#editor-workspace" : "#start-title";
   if (open) {
+    ensureEditorFonts();
     render();
     svg.focus({ preventScroll: true });
   }
@@ -372,26 +380,94 @@ function showEditor(open) {
 
 function renderStartProjects() {
   byId("resume-project").hidden = !canResume;
-  byId("past-projects").hidden = !pastProjects.length;
+  byId("no-saved-projects").hidden = pastProjects.length > 0;
   const date = new Intl.DateTimeFormat("ja-JP", { dateStyle: "short", timeStyle: "short" });
   byId("past-project-list").replaceChildren(...pastProjects.map(({ document: saved, savedAt }, i) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "secondary";
     button.dataset.project = i;
-    const template = templates[saved.id];
-    const name = saved.projectName ?? (saved.junction === "blank" ? "白紙から作成"
-      : template?.fixed ? `${template.code}・${template.name}`
-      : `${template?.code ?? "看板"}・${junctions[saved.junction] ?? "十字路"}`);
-    button.textContent = `${name}（${date.format(savedAt)}）`;
+    button.textContent = `${projectTitle(saved)}（${date.format(savedAt)}）`;
     return button;
   }));
 }
 
+function projectTitle(saved) {
+  const template = templates[saved.id];
+  return saved.projectName ?? (saved.junction === "blank" ? "白紙から作成"
+    : template?.fixed ? `${template.code}・${template.name}`
+    : `${template?.code ?? "看板"}・${junctions[saved.junction] ?? "十字路"}`);
+}
+
+const projectTabs = [byId("new-project-tab"), byId("saved-project-tab")];
+function selectProjectTab(tab) {
+  for (const entry of projectTabs) {
+    const active = entry === tab;
+    entry.setAttribute("aria-selected", String(active));
+    entry.tabIndex = active ? 0 : -1;
+    byId(entry.getAttribute("aria-controls")).hidden = !active;
+  }
+  if (tab === projectTabs[1]) renderStartProjects();
+}
+for (const tab of projectTabs) {
+  tab.addEventListener("click", () => selectProjectTab(tab));
+  tab.addEventListener("keydown", event => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const next = event.key === "Home" ? projectTabs[0] : event.key === "End" ? projectTabs[1]
+      : projectTabs.find(entry => entry !== tab);
+    selectProjectTab(next);
+    next.focus();
+  });
+}
+
+const saveProjectDialog = byId("save-project-dialog");
+byId("save-project").addEventListener("click", () => {
+  byId("save-project-name").value = projectTitle(state).slice(0, 80);
+  byId("save-project-error").textContent = "";
+  saveProjectDialog.showModal();
+  byId("save-project-name").select();
+});
+byId("save-project-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const projectName = byId("save-project-name").value.trim();
+  if (!projectName) {
+    byId("save-project-error").textContent = "作品名を入力してください。";
+    return;
+  }
+  const projectId = state.projectId ?? Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    byte => byte.toString(16).padStart(2, "0")).join("");
+  const savedDocument = structuredClone({ ...state, projectId, projectName });
+  const next = [{ id: projectId, document: savedDocument, savedAt: Date.now() }, ...pastProjects.filter(entry => entry.id !== projectId)];
+  try {
+    localStorage.setItem(archiveKey, JSON.stringify(next));
+  } catch {
+    byId("save-project-error").textContent = "ブラウザーに保存できませんでした。ストレージの設定や空き容量を確認してください。";
+    return;
+  }
+  Object.assign(state, { projectId, projectName });
+  if (resetBackup) Object.assign(resetBackup, { projectId, projectName });
+  pastProjects = next;
+  persist();
+  history.current = snapshot();
+  selectProjectTab(projectTabs[1]);
+  byId("project-feedback").textContent = `「${projectName}」を保存しました。`;
+  saveProjectDialog.close();
+});
+
 function openProject(next, archiveIndex = -1) {
   const requested = pastProjects[archiveIndex];
   const archive = [...pastProjects];
-  if (canResume) archive.unshift({ document: structuredClone(state), savedAt: Date.now() });
+  if (canResume) {
+    const { projectId, ...current } = state;
+    const { selected: ignored, ...content } = restoreEditor(current);
+    const snapshot = JSON.stringify(content);
+    const duplicate = pastProjects.some(({ document: saved }) => {
+      const { projectId, selected, ...normalized } = restoreEditor(saved);
+      return JSON.stringify(normalized) === snapshot;
+    });
+    if (!duplicate) archive.unshift({ document: structuredClone(current), savedAt: Date.now() });
+  }
   if (archive.length || pastProjects.length) {
     try { localStorage.setItem(archiveKey, JSON.stringify(archive)); }
     catch {
@@ -404,6 +480,7 @@ function openProject(next, archiveIndex = -1) {
   pastProjects = archive;
   canResume = true;
   byId("start-status").textContent = "";
+  byId("project-feedback").textContent = "";
   setPlacement(null);
   setDrawingRoad(false);
   byId("reference-remove").click();
@@ -418,7 +495,7 @@ function openProject(next, archiveIndex = -1) {
   Object.assign(history, { past: [], future: [], current: null, group: null, lastGroup: null });
   syncBoard();
   const saved = refresh();
-  if (saved && requested) {
+  if (saved && requested && !requested.id) {
     const remaining = archive.filter(entry => entry !== requested);
     try {
       localStorage.setItem(archiveKey, JSON.stringify(remaining));
@@ -430,8 +507,8 @@ function openProject(next, archiveIndex = -1) {
   showEditor(true);
 }
 
-function renderStartPreviews() {
-  for (const card of byId("start-choices").querySelectorAll("[data-start-template]")) {
+function renderStartPreviews(cards) {
+  for (const card of cards) {
     const id = card.dataset.startTemplate;
     const template = templateFor(id === "blank" ? "advance" : id, id === "blank" ? "blank" : "cross");
     const width = template.width ?? board.width;
@@ -470,7 +547,9 @@ const renderReference = setupReferenceImage(svg, () => {
 const removedStartPresets = new Set(["drawing-advance", "drawing-junction", "drawing-advance-panel", "drawing-junction-panel"]);
 const selectableTemplates = new Map(Object.entries(templates).filter(([id, template]) =>
   id.startsWith("drawing-") && !removedStartPresets.has(id) && !template.archived && !template.hideInStart));
-const extraCards = [...selectableTemplates].map(([id, template]) => {
+const staticCardIds = new Set([...byId("start-choices").querySelectorAll("[data-start-template]")]
+  .map(card => card.dataset.startTemplate));
+const extraCards = [...selectableTemplates].filter(([id]) => !staticCardIds.has(id)).map(([id, template]) => {
   const card = document.createElement("button");
   card.type = "button";
   card.className = "start-card";
@@ -492,7 +571,7 @@ const extraCards = [...selectableTemplates].map(([id, template]) => {
 byId("start-choices").append(...extraCards);
 byId("start-choices").addEventListener("click", event => {
   const selected = event.target.closest("[data-start-template]")?.dataset.startTemplate;
-  if (!selected) return;
+  if (selected !== "blank" && !selectableTemplates.has(selected)) return;
   const id = selected === "blank" ? "advance" : selected;
   openProject(restoreEditor({ id, junction: selected === "blank" ? "blank" : "cross",
     frame: templates[id]?.innerFrame ? "edge" : "line" }));
@@ -779,6 +858,8 @@ function syncInspector() {
   if (kind === "route") {
     controls.route.value = item.route;
     controls.number.value = item.number;
+    byId("route-drawing").value = item.routeDrawing ?? "standard";
+    byId("route-border").value = item.routeBorder ?? (byId("route-drawing").value === "standard" ? "inset" : "outer");
     controls.routeScale.value = roundTenth((item.figureScale ?? 1) * 100);
   } else if (kind === "distance") {
     controls.distance.value = item.roman;
@@ -791,7 +872,7 @@ function syncInspector() {
     controls.place.value = item.place;
     controls.roman.value = item.roman;
     controls.japaneseWidth.value = item.japaneseWidthScale ?? 100;
-    controls.romanWidth.value = item.romanWidthScale ?? 100;
+    controls.romanWidth.value = item.romanWidthScale ?? "";
   } else if (kind === "textbox") {
     controls.boxText.value = item.place;
   } else if (kind === "label") {
@@ -1231,7 +1312,7 @@ function render() {
   const layoutUrl = directionGuide ? directionPanelGuide(template)
     : landmarkGuide ? landmarkPanelGuide(template)
     : useGuide ? distanceLayoutGuide(template)
-    : matchingReference ? new URL(`./assets/sign-references/${referenceName}.png`, import.meta.url).href : undefined;
+    : matchingReference ? new URL(`./assets/sign-references/${referenceName}.${template.referenceFormat ?? "png"}`, import.meta.url).href : undefined;
   byId("reference-layout").textContent = useGuide || landmarkGuide ? "文字の配置ガイドを重ねる" : "レイアウト図を重ねる";
   const sheetUrl = state.junction !== "blank" && template.drawingPage &&
     (!template.referenceCharacterCount || matchingReference)
@@ -1246,7 +1327,8 @@ function render() {
     return unsupported.length || (visible && !onBoard(box, template.height, template.width));
   });
   const missingLatin = !latinFont() && usesLatinFont(layers);
-  controls.download.disabled = !font || missingLatin || invalid.length > 0;
+  setOutputDisabled(!font || missingLatin || invalid.length > 0, !font || missingLatin);
+  byId("save-project").disabled = false;
   const activeFont = activeLatinFont();
   for (const select of [controls.latinFont, controls.itemLatinFont]) {
     for (const option of select.options) if (option.value) option.disabled = !latinFace(option.value);
@@ -1584,7 +1666,7 @@ for (const direction of headDirections) {
 
 function addItem(kind, [x, y], end, width) {
   const items = currentItems();
-  const properties = kind === "roadside" ? { size: 240 }
+  const properties = kind === "roadside" ? { size: 70 }
     : kind === "bridge" && width !== undefined ? { bridgeWidth: width } : {};
   const item = newItem(kind, items, Math.round(x), Math.round(y), properties);
   applyGuidanceTextHeight(item, guidanceTextPresets[state.textPresets[layoutKey(state.id, state.junction)]]);
@@ -1723,7 +1805,8 @@ function renderRoadDraft() {
   renderReference(width, height, overlay);
   byId("sign-code").textContent = "自由描画・下書き";
   byId("dimensions").textContent = `${width.toLocaleString("ja-JP")} × ${height.toLocaleString("ja-JP")} mm`;
-  controls.download.disabled = true;
+  setOutputDisabled(true);
+  byId("save-project").disabled = true;
   byId("confirm-road-draft").disabled = !strokes.length || Boolean(drag?.sketch);
   renderLayerRows(strokes.map(({ id, hidden, number }) => ({ id, hidden, label: `下書き線 ${number}`, selected: id === selected })), selected);
   updateHistoryButtons();
@@ -1755,7 +1838,7 @@ byId("draw-road").addEventListener("click", () => setDrawingRoad(!drawingRoad));
 byId("confirm-road-draft").addEventListener("click", confirmRoadDraft);
 byId("cancel-road-draft").addEventListener("click", () => setDrawingRoad(false));
 document.addEventListener("keydown", event => {
-  if (byId("editor-workspace").hidden || event.key !== "Escape") return;
+  if (event.target.closest?.(".project-dialog") || byId("editor-workspace").hidden || event.key !== "Escape") return;
   if (drawingRoad) setDrawingRoad(false);
   else if (placement) setPlacement(null);
   else if (roadJoin) { roadJoin = null; render(); }
@@ -2012,6 +2095,7 @@ function pasteSelection() {
 }
 
 document.addEventListener("keydown", event => {
+  if (event.target.closest?.(".project-dialog")) return;
   if (byId("editor-workspace").hidden || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.isComposing || drag || drawingRoad) return;
   const key = event.key.toLowerCase();
   if (!["c", "x", "v"].includes(key)) return;
@@ -2025,6 +2109,7 @@ document.addEventListener("keydown", event => {
 });
 
 document.addEventListener("keydown", event => {
+  if (event.target.closest?.(".project-dialog")) return;
   if (byId("editor-workspace").hidden || event.key !== "Delete" || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || drawingRoad) return;
   const target = event.target;
   if (target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName)) return;
@@ -2139,6 +2224,16 @@ controls.route.addEventListener("change", () => {
   refresh();
 });
 
+for (const [id, property] of [["route-border", "routeBorder"], ["route-drawing", "routeDrawing"]]) {
+  byId(id).addEventListener("change", event => {
+    const item = selectedItem();
+    if (item?.kind !== "route") return;
+    item[property] = event.target.value;
+    syncInspector();
+    refresh();
+  });
+}
+
 function updateNumber() {
   const item = selectedItem();
   if (item?.kind !== "route") return;
@@ -2214,17 +2309,18 @@ controls.lineGap.addEventListener("blur", () => {
   if (item?.kind === "text") syncTextLineGap(item);
 });
 for (const [input, key] of [[controls.japaneseWidth, "japaneseWidthScale"], [controls.romanWidth, "romanWidthScale"]]) {
+  const isRoman = input === controls.romanWidth;
   input.addEventListener("input", () => {
     const item = selectedItem();
     if (item?.kind !== "text") return;
-    const width = normalizeTextWidth(input.valueAsNumber);
-    if (width === 100) delete item[key];
-    else item[key] = width;
+    const requested = input.valueAsNumber;
+    if (!Number.isFinite(requested) || (!isRoman && requested === 100)) delete item[key];
+    else item[key] = normalizeTextWidth(requested);
     refresh();
   });
   input.addEventListener("blur", () => {
     const item = selectedItem();
-    if (item?.kind === "text") input.value = item[key] ?? 100;
+    if (item?.kind === "text") input.value = item[key] ?? (isRoman ? "" : 100);
   });
 }
 controls.textWidth.addEventListener("input", () => {
@@ -2442,6 +2538,38 @@ function snapMovement(box, dx, dy, event) {
       Math.abs(uy) > 0.001 && bestY <= tolerance ? cy / uy : Infinity];
   const correction = candidates.filter(Number.isFinite).sort((a, b) => Math.abs(a) - Math.abs(b))[0] ?? 0;
   return Math.abs(correction) <= tolerance ? [dx + correction * ux, dy + correction * uy] : [dx, dy];
+}
+
+function snapRouteToRoad(item, box, dx, dy, event) {
+  if (item.kind !== "route" || event.ctrlKey || event.metaKey) return [dx, dy];
+  const template = currentTemplate();
+  const base = activeArrowLayout();
+  const center = boxCenter(box).map((value, axis) => value + (axis === 0 ? dx : dy));
+  const tolerance = snapTolerance();
+  let nearest;
+  template.arrowSpecs.forEach((spec, index) => {
+    if (template.hiddenArrows[index] || !spec.line || spec.line.length < 2 || spec.circular?.closed) return;
+    const settings = arrowSettings(index), source = base.arrows[index];
+    if (!source?.length) return;
+    const xs = source.map(point => point[0]), ys = source.map(point => point[1]);
+    const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+    const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+    const angle = arrowRotation(spec, settings), scale = arrowScale(settings);
+    const placed = spec.line.map(([x, y]) => {
+      const [rx, ry] = rotateVector([(x - cx) * scale, (y - cy) * scale], angle);
+      return [cx + (settings.dx ?? 0) + rx, cy + (settings.dy ?? 0) + ry];
+    });
+    for (let i = 1; i < placed.length; i++) {
+      const [a, b] = [placed[i - 1], placed[i]];
+      const vx = b[0] - a[0], vy = b[1] - a[1];
+      const ratio = Math.max(0, Math.min(1, ((center[0] - a[0]) * vx + (center[1] - a[1]) * vy) / (vx * vx + vy * vy || 1)));
+      const point = [a[0] + ratio * vx, a[1] + ratio * vy];
+      const distance = Math.hypot(center[0] - point[0], center[1] - point[1]);
+      if (distance <= tolerance && (!nearest || distance < nearest.distance)) nearest = { point, distance };
+    }
+  });
+  if (!nearest) return [dx, dy];
+  return [dx + nearest.point[0] - center[0], dy + nearest.point[1] - center[1]];
 }
 
 function beginGroupDrag(event, initialState) {
@@ -3333,7 +3461,8 @@ svg.addEventListener("pointermove", event => {
     return;
   }
   const [axisX, axisY] = dragDelta(x - drag.start.x, y - drag.start.y, event.shiftKey);
-  const [moveX, moveY] = snapMovement(drag.box, axisX, axisY, event);
+  const [routeX, routeY] = snapRouteToRoad(drag.item, drag.box, axisX, axisY, event);
+  const [moveX, moveY] = snapMovement(drag.box, routeX, routeY, event);
   move(drag.item, drag.dx + moveX, drag.dy + moveY);
 });
 for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
@@ -3417,23 +3546,19 @@ svg.addEventListener("keydown", event => {
   else move(item, item.dx + x * step, item.dy + y * step);
 });
 
-controls.download.addEventListener("click", () => {
-  if (controls.download.disabled) return;
+function setOutputDisabled(disabled, previewDisabled = disabled) {
+  controls.download.disabled = byId("download-png").disabled = disabled;
+  byId("open-reflection").disabled = previewDisabled;
+}
+
+setupSignOutput(byId, () => {
   const template = currentTemplate();
-  const file = svgNode("svg", {
+  return svgNode("svg", {
     viewBox: `0 0 ${template.width} ${template.height}`,
     width: `${template.width}mm`, height: `${template.height}mm`,
   }, [artwork.defs.cloneNode(true), artwork.painted.cloneNode(true)]);
-  const xml = new XMLSerializer().serializeToString(file);
-  const url = URL.createObjectURL(new Blob([xml], { type: "image/svg+xml;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = state.junction === "cross" ? `aokan-${state.id}.svg` : `aokan-${state.id}-${state.junction}.svg`;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-});
+}, currentTemplate, extension => state.junction === "cross" ? `aokan-${state.id}.${extension}`
+  : `aokan-${state.id}-${state.junction}.${extension}`);
 
 async function loadArial(getFile, errorMessage) {
   controls.arialError.textContent = "";
@@ -3494,11 +3619,18 @@ controls.arialFile.addEventListener("change", () => {
 });
 
 syncBoard();
-renderStartPreviews();
+const cardsWithoutImages = [...byId("start-choices").querySelectorAll("[data-start-template]")]
+  .filter(card => !card.querySelector(".start-preview img"));
+renderStartPreviews(cardsWithoutImages);
 renderStartProjects();
 if (state.selected && currentItems().some(item => item.id === state.selected && !item.hidden)) selectedIds.add(state.selected);
-render();
 recordHistory();
+
+for (const event of ["pointerover", "focusin"]) {
+  byId("start-screen").addEventListener(event, ({ target }) => {
+    if (target.closest("[data-start-template], #resume-project, #past-project-list")) ensureEditorFonts();
+  });
+}
 
 async function fontBytes(file) {
   const response = await fetch(new URL(`./assets/${file}`, import.meta.url));
@@ -3506,10 +3638,7 @@ async function fontBytes(file) {
   return response.arrayBuffer();
 }
 
-async function applyArialGlyphs(face) {
-  const response = await fetch(new URL("./assets/arial-bold-glyphs.json", import.meta.url));
-  if (!response.ok) throw new Error(`Glyph HTTP ${response.status}`);
-  const data = await response.json();
+function applyArialGlyphs(face, data) {
   const scale = face.unitsPerEm / data.unitsPerEm;
   for (const [char, glyphData] of Object.entries(data.glyphs)) {
     const glyph = face.charToGlyph(char);
@@ -3524,27 +3653,38 @@ async function applyArialGlyphs(face) {
   return face;
 }
 
-async function applyHelveticaGlyphs(face, file, characters) {
+async function glyphResponse(file) {
   const response = await fetch(new URL(`./assets/${file}`, import.meta.url));
   if (!response.ok) throw new Error(`Glyph HTTP ${response.status}`);
-  const svg = new window.DOMParser().parseFromString(await response.text(), "image/svg+xml");
-  return applyHelveticaSvg(face, svg.documentElement, window.opentype.Path, characters);
+  return response;
 }
 
 const parseFont = bytes => window.opentype.parse(bytes);
-const baseLatin = fontBytes("LiberationSans-Bold.ttf");
-const [japaneseResult, boldResult, regularResult, arialResult, distanceResult] = await Promise.allSettled([
-  fontBytes("MPLUSRounded1c-Regular.ttf").then(parseFont),
-  baseLatin.then(parseFont).then(face => applyHelveticaGlyphs(face, "helvetica-bold-alphanumeric.svg")),
-  baseLatin.then(parseFont).then(face => applyHelveticaGlyphs(face, "helvetica-alphanumeric.svg")),
-  baseLatin.then(parseFont).then(applyArialGlyphs),
-  baseLatin.then(parseFont).then(face => applyHelveticaGlyphs(face, "helvetica-distance-digits.svg", "0123456789")),
-]);
-font = japaneseResult.value;
-bundledLatin.bold = boldResult.value;
-bundledLatin.regular = regularResult.value;
-bundledLatin.arial = arialResult.value;
-distanceFont = distanceResult.value;
-fontsLoading = false;
-renderStartPreviews();
-render();
+let editorFonts;
+function ensureEditorFonts() {
+  if (editorFonts) return editorFonts;
+  const baseLatin = fontBytes("LiberationSans-Bold.ttf");
+  const loadHelveticaFace = (file, characters) =>
+    Promise.all([baseLatin, glyphResponse(file).then(response => response.text())]).then(([bytes, text]) => {
+      const svg = new window.DOMParser().parseFromString(text, "image/svg+xml");
+      return applyHelveticaSvg(parseFont(bytes), svg.documentElement, window.opentype.Path, characters);
+    });
+  editorFonts = Promise.allSettled([
+    fontBytes("MPLUSRounded1c-Regular.ttf").then(parseFont),
+    loadHelveticaFace("helvetica-bold-alphanumeric.svg"),
+    loadHelveticaFace("helvetica-alphanumeric.svg"),
+    Promise.all([baseLatin, glyphResponse("arial-bold-glyphs.json").then(response => response.json())])
+      .then(([bytes, data]) => applyArialGlyphs(parseFont(bytes), data)),
+    loadHelveticaFace("helvetica-distance-digits.svg", "0123456789"),
+  ]).then(([japaneseResult, boldResult, regularResult, arialResult, distanceResult]) => {
+    font = japaneseResult.value;
+    bundledLatin.bold = boldResult.value;
+    bundledLatin.regular = regularResult.value;
+    bundledLatin.arial = arialResult.value;
+    distanceFont = distanceResult.value;
+    fontsLoading = false;
+    renderStartPreviews(cardsWithoutImages);
+    if (!byId("editor-workspace").hidden) render();
+  });
+  return editorFonts;
+}

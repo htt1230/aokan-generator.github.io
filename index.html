@@ -4,23 +4,66 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f2f5fa">
-  <title>青看板ジェネレーター</title>
+  <title>青看板ジェネレーター | 無料で道路案内標識を作成・SVG出力</title>
+  <meta name="description" content="青看板ジェネレーター（Aokan Generator）は、北海道の道路案内標識をモデルに青看板を無料で作成できるブラウザーアプリです。地名・矢印・路線番号を編集し、完成した標識をSVGで保存できます。">
+  <meta name="robots" content="index, follow, max-image-preview:large">
+  <link rel="canonical" href="https://htt1230.github.io/aokan-generator.github.io/">
+  <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml" sizes="any">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="ja_JP">
+  <meta property="og:site_name" content="青看板ジェネレーター">
+  <meta property="og:title" content="青看板ジェネレーター | 無料で道路案内標識を作成・SVG出力">
+  <meta property="og:description" content="北海道の道路案内標識をモデルに、地名や矢印、路線番号を組み合わせて青看板を作成。完成した標識をSVGで保存できます。">
+  <meta property="og:url" content="https://htt1230.github.io/aokan-generator.github.io/">
+  <meta property="og:image" content="https://htt1230.github.io/aokan-generator.github.io/assets/aokan-og.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="青看板ジェネレーターで作成した北海道の道路案内標識の作例">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="青看板ジェネレーター | 無料で道路案内標識を作成・SVG出力">
+  <meta name="twitter:description" content="北海道の道路案内標識をモデルに、ブラウザーで青看板を作成してSVGで保存。">
+  <meta name="twitter:image" content="https://htt1230.github.io/aokan-generator.github.io/assets/aokan-og.png">
+  <meta name="twitter:image:alt" content="青看板ジェネレーターで作成した北海道の道路案内標識の作例">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "name": "青看板ジェネレーター",
+    "alternateName": ["Aokan Generator", "Japanese Road Sign Generator"],
+    "description": "北海道の道路案内標識をモデルに、地名・矢印・路線番号を編集して青看板を作成し、SVGで保存できる無料のブラウザーアプリ。",
+    "url": "https://htt1230.github.io/aokan-generator.github.io/",
+    "image": "https://htt1230.github.io/aokan-generator.github.io/assets/aokan-og.png",
+    "operatingSystem": "Windows, macOS, Linux, Android, iOS",
+    "browserRequirements": "JavaScriptとSVGに対応するブラウザー",
+    "applicationCategory": "DesignApplication",
+    "inLanguage": "ja",
+    "isAccessibleForFree": true,
+    "offers": {"@type": "Offer", "price": 0, "priceCurrency": "JPY"},
+    "author": {"@type": "Person", "name": "htt1230", "url": "https://github.com/htt1230"}
+  }
+  </script>
   <link rel="stylesheet" href="./style.css">
   <script src="./assets/opentype.min.js" defer></script>
   <script type="module" src="./app.js"></script>
 </head>
 <body>
+  <a class="skip-link" id="skip-to-content" href="#start-title">本文へ移動</a>
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <span class="brand-icon" aria-hidden="true">↟</span>
+        <img src="assets/favicon.svg" style="width: 50px; height: 50px;" alt="青看板ジェネレーター">
         <div>
-          <h1>青看板ジェネレーター</h1>
+          <h1 class="moji">青看板ジェネレーター</h1>
           <p>北海道の一般道路案内標識</p>
         </div>
       </div>
+      <div class="project-tabs" id="project-tabs" role="tablist" aria-label="作品">
+        <button id="new-project-tab" role="tab" aria-selected="true" aria-controls="new-project-panel" type="button">新規作成</button>
+        <button id="saved-project-tab" role="tab" aria-selected="false" aria-controls="saved-project-panel" tabindex="-1" type="button">保存済み</button>
+      </div>
       <div class="toolbar" id="editor-toolbar" hidden>
-        <button id="open-start" class="secondary" type="button">新規作成</button>
+        <button id="open-start" class="secondary" type="button">メイン画面</button>
         <button id="undo" class="secondary" type="button" title="元に戻す（Ctrl+Z）" disabled>元に戻す</button>
         <button id="redo" class="secondary" type="button" title="やり直す（Ctrl+Shift+Z）" disabled>やり直す</button>
         <label class="template-control">標識の種類
@@ -38,28 +81,125 @@
         <label id="direction-layout-control" hidden>108系の設計図と板面寸法
           <select id="direction-layout"></select>
         </label>
+        <button id="save-project" class="secondary" type="button">作品を保存</button>
         <button id="download" class="primary" type="button" disabled>SVGを保存</button>
+        <button id="download-png" class="secondary" type="button" disabled>PNGを保存</button>
       </div>
     </div>
   </header>
   <main id="start-screen" class="start-screen" aria-labelledby="start-title">
     <div class="start-heading">
-      <h2 id="start-title" tabindex="-1">新規作成</h2>
-      <div class="catalog-actions">
-        <button id="new-from-catalog" class="secondary" type="button">PDF標識一覧から作成</button>
-        <button id="resume-project" class="secondary" type="button" hidden>前回の続き</button>
-      </div>
+      <h2 id="start-title" tabindex="-1">看板を作る</h2>
     </div>
+    <div id="new-project-panel" role="tabpanel" aria-labelledby="new-project-tab">
+    <div class="project-actions"><button id="new-from-catalog" class="secondary" type="button">PDF標識一覧から作成</button></div>
     <div class="start-choices" id="start-choices">
       <button class="start-card" data-start-template="blank" type="button">
-        <span class="start-preview" aria-hidden="true"></span>
+        <span class="start-preview" aria-hidden="true"><img src="./assets/previews/blank.webp" width="327" height="280" alt="" decoding="async"></span>
         <strong>白紙</strong><span>空の青い板面から作成</span>
       </button>
+      <a class="start-card" href="./index-bus.html">
+        <span class="start-preview"><img src="./assets/bus-stop/thumbnail.png" width="140" height="280" alt="" decoding="async"></span>
+        <strong>バス停作成</strong><span>標識本体と停留所名を組み合わせる</span>
+      </a>
+      <button class="start-card" data-start-template="drawing-advance-roadname" type="button">
+        <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-advance-roadname.webp" width="323" height="280" alt="" decoding="async"></span>
+        <strong>方面、方向及び道路の通称名の予告</strong><span>108の3 · 3,000 × 2,600 mm · 設計図 16-123</span>
+      </button>
+      <button class="start-card" data-start-template="drawing-junction-roadname" type="button">
+        <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-junction-roadname.webp" width="365" height="280" alt="" decoding="async"></span>
+        <strong>方面、方向及び道路の通称名</strong><span>108の4 · 3,000 × 2,300 mm · 設計図 16-135</span>
+      </button>
+      <button class="start-card" data-start-template="drawing-direction-123" type="button">
+        <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-direction-123.webp" width="314" height="280" alt="" loading="lazy" decoding="async"></span>
+        <strong>方面及び方向の予告</strong><span>108-A · 設計図と板面寸法を選択</span>
+      </button>
+      <button class="start-card" data-start-template="drawing-direction-127" type="button">
+        <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-direction-127.webp" width="365" height="280" alt="" loading="lazy" decoding="async"></span>
+        <strong>方面及び方向</strong><span>108の2-A · 設計図と板面寸法を選択</span>
+      </button>
+      <button class="start-card" data-start-template="drawing-direction-139-left" type="button">
+        <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-direction-139-left.webp" width="202" height="280" alt="" loading="lazy" decoding="async"></span>
+        <strong>方面及び方向の予告</strong><span>108-B · 設計図と板面寸法を選択</span>
+      </button>
+      <button class="start-card" data-start-template="drawing-direction-140-left" type="button">
+        <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-direction-140-left.webp" width="202" height="280" alt="" loading="lazy" decoding="async"></span>
+        <strong>方面及び方向</strong><span>108の2-B · 設計図と板面寸法を選択</span>
+      </button>
+      <button class="start-card" data-start-template="drawing-106-a-2r-2200" type="button">
+        <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-106-a-2r-2200.webp" width="440" height="280" alt="" loading="lazy" decoding="async"></span>
+        <strong>方面及び距離</strong><span>106-A · 行数と板面幅を選択</span>
+      </button>
+      <button class="start-card" data-start-template="drawing-114-a-a3-3" type="button">
+        <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-114-a-a3-3.webp" width="440" height="183" alt="" loading="lazy" decoding="async"></span>
+        <strong>著名地点</strong><span>114-A · 行数と板面寸法を選択</span>
+      </button>
+      <button class="start-card" data-start-template="drawing-114-b-100-5" type="button">
+        <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-114-b-100-5.webp" width="440" height="102" alt="" loading="lazy" decoding="async"></span>
+        <strong>著名地点（114-B）</strong><span>114-B · 1,120 × 260 mm · 設計図 16-72</span>
+      </button>
+      <button class="start-card" data-start-template="drawing-118-b" type="button">
+        <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-118-b.webp" width="440" height="149" alt="" loading="lazy" decoding="async"></span>
+        <strong>国道番号</strong><span>118-B · 800 × 270 mm · 設計図 16-61</span>
+      </button>
+      <button class="start-card" data-start-template="drawing-118-c" type="button">
+        <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-118-c.webp" width="440" height="149" alt="" loading="lazy" decoding="async"></span>
+        <strong>国道番号</strong><span>118-C · 1,200 × 405 mm · 設計図 16-62</span>
+      </button>
+      <button class="start-card" data-start-template="drawing-119-a" type="button">
+        <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-119-a.webp" width="440" height="132" alt="" loading="lazy" decoding="async"></span>
+        <strong>道路通称名（A-36）</strong><span>119-A · 800 × 240 mm · 設計図 16-64</span>
+      </button>
+      <button class="start-card" data-start-template="drawing-119-b" type="button">
+        <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-119-b.webp" width="440" height="132" alt="" loading="lazy" decoding="async"></span>
+        <strong>道路通称名（A-36）</strong><span>119-B · 800 × 240 mm · 設計図 16-64</span>
+      </button>
+      <button class="start-card" data-start-template="drawing-119-c" type="button">
+        <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-119-c.webp" width="70" height="280" alt="" loading="lazy" decoding="async"></span>
+        <strong>道路通称名（A-38）</strong><span>119-C · 200 × 800 mm · 設計図 16-64</span>
+      </button>
+      <button class="start-card" data-start-template="drawing-bridge-name-b73" type="button">
+        <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-bridge-name-b73.webp" width="397" height="280" alt="" loading="lazy" decoding="async"></span>
+        <strong>橋名（B-73）</strong><span>橋名 · 1,700 × 1,200 mm · 設計図 16-160</span>
+      </button>
+      <button class="start-card" data-start-template="drawing-pass-name-b73" type="button">
+        <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-pass-name-b73.webp" width="397" height="280" alt="" loading="lazy" decoding="async"></span>
+        <strong>峠名（B-73）</strong><span>峠名 · 1,700 × 1,200 mm · 設計図 16-156</span>
+      </button>
+      <button class="start-card" data-start-template="drawing-tunnel-name-b74" type="button">
+        <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-tunnel-name-b74.webp" width="440" height="230" alt="" loading="lazy" decoding="async"></span>
+        <strong>トンネル名（B-74）</strong><span>トンネル名 · 2,300 × 1,200 mm · 設計図 16-161</span>
+      </button>
+      <button class="start-card" data-start-template="drawing-roadside-station-b76" type="button">
+        <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-roadside-station-b76.webp" width="440" height="179" alt="" loading="lazy" decoding="async"></span>
+        <strong>道の駅（B-76）</strong><span>道の駅 · 2,700 × 1,100 mm · 設計図 16-162</span>
+      </button>
     </div>
-    <details id="past-projects" class="past-projects" hidden><summary>以前の看板</summary><div id="past-project-list"></div></details>
+    </div>
+    <section id="saved-project-panel" role="tabpanel" aria-labelledby="saved-project-tab" hidden>
+      <div class="project-actions"><button id="resume-project" class="secondary" type="button" hidden>前回の続き</button></div>
+      <p id="no-saved-projects">保存済みの作品はありません。編集画面の「作品を保存」から保存できます。</p>
+      <div id="past-project-list" class="project-list"></div>
+    </section>
     <p id="start-status" class="feedback" role="status"></p>
+    <section class="start-guide" aria-labelledby="about-aokan">
+      <h2 id="about-aokan">青看板ジェネレーターとは</h2>
+      <p>青看板ジェネレーター（Aokan Generator）は、日本の道路案内標識をブラウザーで作成できる無料の青看板メーカーです。標識の通称「アオカン」にちなんだ名前で、地名とローマ字を入れ替えたり、白紙から道路や矢印を配置したりできます。</p>
+      <h3>対応する道路案内標識</h3>
+      <p>交差点の方面・方向を示す108系、方面と距離を示す106-A、著名地点の114系など、寸法図をもとにしたテンプレートを用意しています。山や峠、トンネル、道の駅の標識も作成できます。</p>
+      <h3>北海道の道路案内標識を作る</h3>
+      <p>北海道の地名を使った作例があり、国道番号と道道番号のマークを配置できます。地名、ローマ字、看板の寸法を変更できるので、札幌や小樽など実在する場所の作例にも、架空の道路案内標識にも使えます。</p>
+      <h3>主な編集機能</h3>
+      <p>矢印や道路線の追加、文字の大きさや字間の調整、路線番号の配置ができます。寸法図や写真を重ねて、配置を見比べることもできます。</p>
+      <h3>基本の使い方とSVG保存</h3>
+      <ol>
+        <li>「新規作成」でテンプレートか白紙を選びます。</li>
+        <li>プレビューの文字や図形を選び、地名・矢印・路線番号などを編集します。</li>
+        <li>「SVGを保存」を押します。SVGは看板を拡大しても輪郭が滑らかなベクター形式です。</li>
+      </ol>
+    </section>
   </main>
-  <main class="workspace" id="editor-workspace" hidden>
+  <main class="workspace" id="editor-workspace" tabindex="-1" hidden>
     <aside class="tools-panel panel" aria-label="ツール">
       <h2>ツール</h2>
       <div class="tool-grid">
@@ -114,11 +254,13 @@
     <section class="preview-panel panel" aria-labelledby="preview-title">
       <header class="panel-heading">
         <h2 id="preview-title">プレビュー</h2>
+        <button id="open-reflection" class="secondary" type="button" disabled>3Dプレビュー</button>
         <span id="sign-code" class="sign-code"></span>
       </header>
       <div class="viewport"><div id="stage" class="stage"></div></div>
       <div class="preview-caption">
         <span id="dimensions"></span>
+        <span id="project-feedback" class="feedback" role="status"></span>
         <div class="zoom-controls" aria-label="表示倍率">
           <button id="zoom-out" class="zoom-button" type="button" aria-label="縮小">−</button>
           <button id="zoom-reset" class="zoom-button zoom-value" type="button" aria-label="表示倍率をリセット">100%</button>
@@ -226,7 +368,7 @@
               <span class="unit"><input id="japanese-width" type="number" min="25" max="200" step="1" inputmode="numeric"><span>%</span></span>
             </label>
             <label>ローマ字の横幅
-              <span class="unit"><input id="roman-width" type="number" min="25" max="200" step="1" inputmode="numeric"><span>%</span></span>
+              <span class="unit"><input id="roman-width" type="number" min="25" max="200" step="1" inputmode="numeric" placeholder="自動" title="空欄にすると自動で幅を調整します"><span>%</span></span>
               <span id="roman-fit-hint" class="feedback" hidden>日本語の行幅に合わせて表示中</span>
             </label>
           </div>
@@ -291,6 +433,20 @@
               </select>
             </label>
             <label>路線番号<input id="number" type="text" inputmode="numeric" autocomplete="off"></label>
+            <label>マークの縁取り
+              <select id="route-border">
+                <option value="outer">外周に白線</option>
+                <option value="inset">青い余白付きの白線</option>
+                <option value="none">白線なし</option>
+              </select>
+            </label>
+            <label>マークの寸法
+              <select id="route-drawing">
+                <option value="standard">標準</option>
+                <option value="118-b">118-B</option>
+                <option value="118-c">118-C</option>
+              </select>
+            </label>
             <label>マーク全体の大きさ
               <span class="unit"><input id="route-scale" type="number" min="5" step="0.1" inputmode="decimal"><span>%</span></span>
             </label>
@@ -350,6 +506,61 @@
       </div>
     </section>
   </main>
+  <dialog id="save-project-dialog" class="project-dialog" aria-labelledby="save-project-title">
+    <form id="save-project-form">
+      <h2 id="save-project-title">作品を保存</h2>
+      <label>作品名<input id="save-project-name" required maxlength="80" autofocus></label>
+      <p id="save-project-error" class="feedback" role="alert"></p>
+      <div class="project-dialog-actions">
+        <button type="button" class="secondary" data-close-dialog>キャンセル</button>
+        <button type="submit" class="primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="png-dialog" class="project-dialog" aria-labelledby="png-title">
+    <form id="png-form">
+      <h2 id="png-title">PNGを保存</h2>
+      <div class="project-dialog-fields">
+        <label>幅（px）<input id="png-width" type="number" min="1" max="8192" step="1" required autofocus></label>
+        <label>高さ（px）<input id="png-height" type="number" min="1" max="8192" step="1" required></label>
+      </div>
+      <label class="project-check"><input id="png-lock" type="checkbox" checked>縦横比を維持</label>
+      <p class="feedback">縦横比が異なる場合は、余白を透明にして中央に配置します。</p>
+      <p id="png-error" class="feedback" role="alert"></p>
+      <div class="project-dialog-actions">
+        <button type="button" class="secondary" data-close-dialog>キャンセル</button>
+        <button id="png-submit" type="submit" class="primary">PNGを保存</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="reflection-dialog" class="project-dialog reflection-dialog" aria-labelledby="reflection-title">
+    <header class="project-dialog-actions">
+      <h2 id="reflection-title">反射プレビュー</h2>
+      <button type="button" class="secondary" data-close-dialog>閉じる</button>
+    </header>
+    <p id="reflection-help">ドラッグで回転、ホイールで拡大・縮小。矢印キーと＋／－キーでも操作できます。</p>
+    <div id="reflection-stage" class="reflection-stage" tabindex="0" aria-label="看板" aria-describedby="reflection-help">
+      <div id="reflection-board" class="reflection-board" hidden>
+        <canvas id="reflection-face"></canvas>
+      </div>
+    </div>
+    <div class="project-dialog-actions">
+      <div class="reflection-settings">
+        <div role="group" aria-label="描画モード">
+          <button id="reflection-quality" class="secondary" type="button" aria-pressed="true">高画質</button>
+          <button id="reflection-lightweight" class="secondary" type="button" aria-pressed="false">軽量</button>
+        </div>
+        <label class="project-check"><input id="reflection-light" type="checkbox" checked>ヘッドライト</label>
+        <label class="reflection-gloss">表面の光沢<input id="reflection-front-gloss" type="range" min="0" max="100" value="50"></label>
+        <label class="reflection-gloss">裏面の光沢<input id="reflection-back-gloss" type="range" min="0" max="100" value="28"></label>
+      </div>
+      <div class="project-actions reflection-views">
+        <button id="reflection-back" class="secondary" type="button">裏面を見る</button>
+        <button id="reflection-reset" class="secondary" type="button">正面に戻す</button>
+      </div>
+      <p id="reflection-status" class="feedback" role="status"></p>
+    </div>
+  </dialog>
   <dialog id="reference-dialog" aria-labelledby="reference-title">
     <h2 id="reference-title">設計図・写真の板面の四隅を指定</h2>
     <p id="reference-instruction">四隅をドラッグして、虫眼鏡の十字を看板の角に合わせます。枠の内側をドラッグすると、枠全体を移動できます。適用すると板面サイズに合わせて重なります。</p>

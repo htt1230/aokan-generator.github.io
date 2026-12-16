@@ -587,7 +587,7 @@ const legacyDimensionBox = (id, x, y, boxWidth, boxHeight, extra = {}) => ({
 // column. The destinations and distances are laid out as evenly spaced rows.
 for (const [rows, width, height] of [
   [2, 2200, 1400], [2, 2600, 1400], [2, 2800, 1400], [2, 3000, 1400],
-  [3, 2200, 1800], [3, 2600, 1800], [3, 3000, 1800],
+  [3, 2200, 2000], [3, 2600, 1800], [3, 3000, 1800],
 ]) {
   const id = `drawing-106-a-${rows}r-${width}`;
   const rowNames = rows === 2
@@ -595,13 +595,14 @@ for (const [rows, width, height] of [
       : [["日本橋", "Nihonbashi", "30km"], ["日比谷", "Hibiya", "50km"]]
     : [["日本橋", "Nihonbashi", "30km"], ["銀座", "Ginza", "12km"], ["日比谷", "Hibiya", "50km"]];
   const b28 = rows === 2 && width === 2800;
-  const draft = rows === 2 && width === 2200 ? "106-a-layout" : b28 ? "106-a-b28-layout" : null;
+  const b31 = rows === 3 && width === 2200;
+  const draft = b31 ? "106-a-b31-layout" : rows === 2 && width === 2200 ? "106-a-layout" : b28 ? "106-a-b28-layout" : null;
   const placeX = b28 ? 1240 : Math.round(1045 + (width - 2200) / 2);
-  const rowY = rows === 2 ? (b28 ? [405, 1060] : [415, 1075]) : [415, 950, 1485];
+  const rowY = rows === 2 ? (b28 ? [405, 1060] : [415, 1075]) : b31 ? [405, 1045, 1685] : [415, 950, 1485];
   const distanceX = width - 105;
   const routeX = b28 ? 337 : 357;
   const items = [
-    { id: "route-national", kind: "route", route: "national", number: "12", x: routeX, y: b28 ? 768 : height / 2 + 65,
+    { id: "route-national", kind: "route", route: "national", number: "12", x: routeX, y: b31 ? 957 : b28 ? 768 : height / 2 + 65,
       size: 100, autoSize: true, figureScale: 500 / nationalVisibleHeight },
     ...(b28 ? drawingLabels["route-confirmation"].filter(item => item.kind === "enclosure") : []),
     ...rowNames.flatMap(([place, roman, distance], index) => [
@@ -611,8 +612,12 @@ for (const [rows, width, height] of [
         distance, distanceX, rowY[index] - 150, 300), distanceUnitRight: true },
     ]),
   ];
-  dimensionedTemplate(id, "106-A", "方面及び距離", width, height, b28 ? 109 : draft ? 104 : undefined, items,
-    arrowPart("straight", [[routeX, b28 ? 1295 : height - 125], [routeX, 115]], 150, 150));
+  dimensionedTemplate(id, "106-A", "方面及び距離", width, height, b31 ? 110 : b28 ? 109 : draft ? 104 : undefined, items,
+    arrowPart("straight", [[routeX, b31 ? 1894 : b28 ? 1295 : height - 125], [routeX, b31 ? 106 : 115]], 150, 150));
+  if (b31) {
+    templates[id].referenceFormat = "svg";
+    templates[id].lineFrame = { ...frames.line, inset: 22.5, radius: 13, strokeWidth: 15 };
+  }
   Object.assign(templates[id], { distanceLayout: { rows, width }, archived: id !== "drawing-106-a-2r-2200",
     layoutReference: draft, ...(b28 ? { innerFrame: standardContours["route-confirmation"].innerFrame } : {}) });
 }
@@ -851,7 +856,7 @@ dimensionedTemplate("drawing-tunnel-name-b74", "トンネル名", "トンネル�
 ]);
 
 dimensionedTemplate("drawing-roadside-station-b76", "道の駅", "道の駅（B-76）", 2700, 1100, 165, [
-  drawingLabel("roadside-station-title", "道の駅", 1605, 300, 300),
+  drawingLabel("roadside-station-title", "道<size=90>の</size>駅", 1605, 300, 300),
   drawingPlace("roadside-station-place", "三木", "Miki", 1475, 770),
   drawingLabel("roadside-station-distance", "2Km", 2300, 805, 220),
   { id: "roadside-station-icon", kind: "roadside", x: 495, y: 550, size: 240 },

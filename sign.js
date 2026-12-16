@@ -8,7 +8,6 @@ import { dimensionedPictograms } from "./dimensioned-pictograms.js";
 import { cellText, plainText, splitStyledText, styledText, textRows, trimAsciiSpaces } from "./text-markup.js";
 
 const namespace = "http://www.w3.org/2000/svg";
-const xlink = "http://www.w3.org/1999/xlink";
 const shieldScale = 2 / 3;
 const shieldBorderWidth = 12; // Preserve the national route border width in millimetres.
 const shieldClearance = 15; // Millimetres of board color beyond the white border.
@@ -104,6 +103,7 @@ function drawingTextGeometry(item, profile, japanese, latin, distanceFont, missi
   const spacing = item.spacing == null ? 0 : item.spacing - (profile.spacing ?? 0);
   const lineGap = (item.lineGap ?? profile.lineGap ?? defaultLineGap) - (profile.lineGap ?? defaultLineGap);
   const lines = [], unsupported = new Set();
+  const manualRomanWidth = item.romanWidthScale != null;
   let romanLimit = Infinity;
 
   function ink(value, left, top, width, height, isRoman, rightAligned = false, extraX = 0, extraY = 0) {
@@ -121,7 +121,8 @@ function drawingTextGeometry(item, profile, japanese, latin, distanceFont, missi
       y + ((top + height / 2) * factor - profile.y + extraY + (isRoman ? lineGap : 0)) * resize,
       height * factor * resize, reference, {
         centered: true, rightAligned, mixedLatin: latinOnly ? undefined : latin, digitFace: digits,
-        maxWidth: Math.min(width * factor * resize * inlineWidth, isRoman ? romanLimit : Infinity),
+        maxWidth: isRoman && manualRomanWidth ? Infinity
+          : Math.min(width * factor * resize * inlineWidth, isRoman ? romanLimit : Infinity),
         maxHeight: height * factor * resize * inlineHeight,
         width: widthScale,
         placeName: !latinOnly, spacing,
@@ -192,7 +193,7 @@ function drawingTextGeometry(item, profile, japanese, latin, distanceFont, missi
   };
 
   parts(place, profile.ja, false);
-  if (profile.fitRoman && lines.length) {
+  if (profile.fitRoman && !manualRomanWidth && lines.length) {
     const bounds = combine(lines.map(part => part.box));
     romanLimit = bounds.x2 - bounds.x1;
   }
@@ -317,26 +318,28 @@ function fitDrawingRouteNumber(font, number, x, y, height, drawing) {
 
 function routeGeometry(item, latin) {
   const { x, y, dx, dy, route, number, size } = item;
-  const drawing = route === "national" && dimensionedRoutes[item.routeDrawing];
-  if (drawing) {
+  const drawing = dimensionedRoutes[item.routeDrawing];
+  const border = item.routeBorder ?? (drawing ? "outer" : "inset");
+  const borderWidth = drawing?.stroke ?? shieldBorderWidth;
+  const padding = border === "outer" ? borderWidth : border === "inset" ? borderWidth / 2 + shieldClearance : 0;
+  if (drawing && route === "national") {
     const [cx, cy] = drawing.center;
-    const { stroke } = drawing;
     const { d, points } = drawContours([drawing.shield], ([px, py]) => [px + x - cx, py + y - cy]);
     const bounds = outsetBox({
       x1: Math.min(...points.map(p => p[0])), x2: Math.max(...points.map(p => p[0])),
       y1: Math.min(...points.map(p => p[1])), y2: Math.max(...points.map(p => p[1])),
-    }, stroke);
+    }, padding);
     const ink = fitDrawingRouteNumber(latin, number, x, drawing.digitCenterY + y - cy,
       drawing.digitHeight * size / 100, drawing);
-    return { bounds, lines: ink ? [ink] : [], shield: { d, stroke, points: points.map(([px, py]) => [px + dx, py + dy]), padding: stroke },
+    return { bounds, lines: ink ? [ink] : [], shield: { d, border, borderWidth, points: points.map(([px, py]) => [px + dx, py + dy]), padding },
       visible: true, unsupported: [] };
   }
   const shield = shields[route];
+  const scale = shieldScale * (drawing ? drawing.stroke / shieldBorderWidth : 1);
   const [cx, cy] = shield.center;
-  const left = x - cx * shieldScale;
-  const top = y - cy * shieldScale;
-  const points = shield.outline.map(([px, py]) => [left + px * shieldScale, top + py * shieldScale]);
-  const padding = shieldBorderWidth / 2 + shieldClearance;
+  const left = x - cx * scale;
+  const top = y - cy * scale;
+  const points = shield.outline.map(([px, py]) => [left + px * scale, top + py * scale]);
   const bounds = {
     x1: Math.min(...points.map(point => point[0])) - padding,
     y1: Math.min(...points.map(point => point[1])) - padding,
@@ -348,7 +351,7 @@ function routeGeometry(item, latin) {
     const count = number.length;
     const center = shield.numberCenterY - (count >= 3 && route === "national" ? 42 : 0);
     const create = height => {
-      const result = line(latin, number, x, top + (center + height / 2) * shieldScale, height * shieldScale, "0");
+      const result = line(latin, number, x, top + (center + height / 2) * scale, height * scale, "0");
       return result;
     };
     let height = shield.digitHeights[count - 1];
@@ -357,7 +360,7 @@ function routeGeometry(item, latin) {
       for (let i = 0; i < 18; i++) {
         const mid = (low + high) / 2;
         const box = create(mid).box;
-        const margin = shieldBorderWidth / 2 + 8;
+        const margin = (border === "inset" ? borderWidth / 2 : 0) + 8;
         const corners = [[box.x1 - margin, box.y1 - margin], [box.x2 + margin, box.y1 - margin],
           [box.x1 - margin, box.y2 + margin], [box.x2 + margin, box.y2 + margin]];
         if (corners.every(([px, py]) => insidePolygon(px, py, points))) low = mid;
@@ -371,7 +374,8 @@ function routeGeometry(item, latin) {
     bounds: digit ? combine([bounds, digit.box]) : bounds,
     lines: digit ? [digit] : [],
     shield: {
-      transform: `translate(${left} ${top}) scale(${shieldScale})`,
+      d: shield.path, border, borderWidth: borderWidth / scale, clearance: shieldClearance / scale,
+      transform: `translate(${left} ${top}) scale(${scale})`,
       points: points.map(([px, py]) => [px + dx, py + dy]), padding,
     },
     visible: true, unsupported: [],
@@ -391,7 +395,7 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont) 
     const { d, points } = drawContours(source ? [source.tile] : pictogramPaths[kind], transform);
     const bounds = { x1: Math.min(...points.map(p => p[0])), y1: Math.min(...points.map(p => p[1])),
       x2: Math.max(...points.map(p => p[0])), y2: Math.max(...points.map(p => p[1])) };
-    const colors = kind === "roadside" ? [board.white, board.blue] : [board.blue, board.white];
+    const colors = [board.blue, board.white];
     const lines = source ? [{ path: d, fill: colors[0] },
       { path: drawContours(source.figure, transform).d, fill: colors[1] }] : [{ path: d }];
     return { lines, bounds, box: moved(bounds, dx, dy), visible: true, unsupported: [], evenOdd: true };
@@ -553,7 +557,7 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont) 
     digitFace: item.distanceDigits === false || meterDistance.test(plainText(roman)) ? null : distanceFont,
   })
     : placeLine ? line(latin, roman, x, placeLine.box.y2 + gap, romanHeight * scale, "H", {
-      fromTop: true, width: romanWidth, maxWidth: placeLine.box.x2 - placeLine.box.x1,
+      fromTop: true, width: romanWidth, maxWidth: item.romanWidthScale == null ? placeLine.box.x2 - placeLine.box.x1 : Infinity,
     })
       : line(latin, roman, x, y + (defaultLineGap + romanHeight) * scale, romanHeight * scale, "H", { width: romanWidth });
   const lines = [placeLine, romanLine].filter(Boolean);
@@ -910,19 +914,7 @@ export function drawSign(template, items, elements, frame = frames.line, idPrefi
   const clip = svgNode("clipPath", { id: clipId }, [
     svgNode("rect", { width, height, rx: template.capsuleModule ? height / 2 : 0 }),
   ]);
-  const shapeNodes = Object.fromEntries(Object.entries(shields).map(([key, shield]) => [
-    key, svgNode("g", { id: `${idPrefix}shield-${key}` }, [
-      svgNode("path", {
-        d: shield.path, fill: blue, stroke: blue,
-        "stroke-width": (shieldBorderWidth + 2 * shieldClearance) / shieldScale,
-      }),
-      svgNode("path", {
-        d: shield.path, fill: blue, stroke: white,
-        "stroke-width": shieldBorderWidth / shieldScale,
-      }),
-    ]),
-  ]));
-  const defs = svgNode("defs", {}, [clip, ...Object.values(shapeNodes)]);
+  const defs = svgNode("defs", {}, [clip]);
   const frameRect = { x: inset, y: inset, width: width - 2 * inset, height: height - 2 * inset, rx: radius };
   const [ordinary] = roadPaintOrder(template);
   const order = signLayerOrder(template, items);
@@ -1007,12 +999,16 @@ export function drawSign(template, items, elements, frame = frames.line, idPrefi
         svgNode("rect", { x: 10, y: 40, width: 80, height: 20, fill: "#ffffff" }),
       ]));
     }
-    if (shield?.d) {
-      group.append(svgNode("path", { d: shield.d, fill: blue, stroke: white, "stroke-width": 2 * shield.stroke, "paint-order": "stroke fill" }));
-    } else if (shield) {
-      const use = svgNode("use", { transform: shield.transform });
-      use.setAttributeNS(xlink, "xlink:href", `#${idPrefix}shield-${item.route}`);
-      group.append(use);
+    if (shield) {
+      const { d, border, borderWidth, transform, clearance = shieldClearance } = shield;
+      const art = svgNode("g", transform ? { transform } : {});
+      if (border === "inset") {
+        art.append(svgNode("path", { d, fill: blue, stroke: blue, "stroke-width": borderWidth + 2 * clearance }));
+      }
+      const rim = border === "outer" ? { stroke: white, "stroke-width": 2 * borderWidth, "paint-order": "stroke fill" }
+        : border === "inset" ? { stroke: white, "stroke-width": borderWidth } : {};
+      art.append(svgNode("path", { d, fill: blue, ...rim }));
+      group.append(art);
     }
     if (badge?.exactPaths) {
       if (badge.layoutRim) {

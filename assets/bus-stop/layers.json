@@ -1,0 +1,34 @@
+{
+  "width": 1000,
+  "height": 2000,
+  "layers": {
+    "surface": {
+      "name": "レイヤー",
+      "x": 0,
+      "y": 0,
+      "width": 1000,
+      "height": 2045
+    },
+    "shade": {
+      "name": "shade",
+      "x": 10,
+      "y": 16,
+      "width": 980,
+      "height": 1984
+    },
+    "jhb": {
+      "name": "jhb",
+      "x": 10,
+      "y": 17,
+      "width": 980,
+      "height": 1984
+    },
+    "cb": {
+      "name": "cb",
+      "x": 10,
+      "y": 16,
+      "width": 980,
+      "height": 2572
+    }
+  }
+}
