@@ -1,11 +1,12 @@
 import { arrowLabels, arrowPart, board, boardBlues, bridgeDefaults, customArrow, defaultArrowheadFactor, defaultBoardBlue, defaultLineGap, defaultRoadFlatMargin, directionLayoutDefaults, expresswayPanel, frames, guidanceTextHeight, guidanceTextPresets, isPlainTextFigure, junctions, landmarkArrowPart, landmarkPanelDefault, ringPoints, roundaboutDefaults, templates, textBoxDefaults, pictogramPaths } from "./templates.js";
 import { arrowAnchors, arrowEnds, arrowSnapGuides, boxAnchors, snapArrow } from "./arrow-snap.js";
-import { latinFontNames, layoutKey, minFigureScale, newItem, normalizeNumber, normalizeSize, normalizeTextWidth, restoreEditor, sizeLimits, starterItems, storageKey, templateFor, templateJunction } from "./editor-state.js";
+import { hasDistanceDigitStyle, latinFontNames, layoutKey, minFigureScale, newItem, normalizeNumber, normalizeSize, normalizeTextWidth, restoreEditor, sizeLimits, starterItems, storageKey, templateFor, templateJunction } from "./editor-state.js";
 import { constrain, drawSign, geometryFor, onBoard, ringPath, roadOverlaps, signLayerOrder, svgNode, usesLatinFont, warningsFor } from "./sign.js";
 import { cellText, plainText } from "./text-markup.js";
 import { arcRoadOutline, arcRoadPart, cornerRoadPart, defaultRoadWidth, joinedRoadParts, maxEndRetraction, recognizeRoadNetwork, roadArrowModes, roadArrowOutline, roadCenterline, roadPart, roadWidth, straightRoadJoin } from "./road-drawing.js";
 import { setupReferenceImage } from "./reference-image.js";
 import { applyHelveticaSvg } from "./helvetica-font.js";
+import { readJapaneseFontFile, saveJapaneseFontFile } from "./japanese-font.js";
 import { contourPath, drawContours } from "./standard-contours.js";
 import { setupSignCatalog } from "./sign-catalog.js";
 import { setupSignOutput } from "./sign-output.js";
@@ -24,13 +25,15 @@ const controls = {
   stage: byId("stage"), selection: byId("selection"), inspector: byId("inspector"),
   place: byId("place"), roman: byId("roman"), distance: byId("distance"), singleText: byId("single-text"), boxText: byId("box-text"),
   spacing: byId("letter-spacing"), lineGap: byId("line-gap"),
-  textWidth: byId("text-width"), japaneseWidth: byId("japanese-width"), romanWidth: byId("roman-width"),
+  textWidth: byId("text-width"), textHeight: byId("text-height"), japaneseWidth: byId("japanese-width"), romanWidth: byId("roman-width"),
   route: byId("route"), number: byId("number"), size: byId("item-size"), routeScale: byId("route-scale"),
   dx: byId("offset-x"), dy: byId("offset-y"), reset: byId("reset"),
   resetLayout: byId("reset-layout"), download: byId("download"),
   fontStatus: byId("font-status"), selectionStatus: byId("selection-status"),
   latinFont: byId("latin-font"), itemLatinFont: byId("item-latin-font"), arialLocal: byId("arial-local"),
   arialFile: byId("arial-file"), arialError: byId("arial-error"),
+  japaneseFont: byId("japanese-font"), japaneseFontFile: byId("japanese-font-file"), japaneseFontStatus: byId("japanese-font-status"),
+  distanceDigitStyle: byId("distance-digit-style"),
 };
 const kindLabel = { text: "地名・ローマ字", label: "単体テキスト", textbox: "テキストボックス", enclosure: "地名の囲い", specimen: "PDF標識", route: "路線番号", distance: "距離表示", roadname: "道路通称名", expressway: "高速道路番号", noentry: "進入禁止", bridge: "橋" };
 Object.assign(kindLabel, { train: "鉄道アイコン", bus: "バスアイコン", roadside: "道の駅アイコン",
@@ -266,13 +269,16 @@ function currentItems() {
 const selectedItem = () => currentItems().find(item => item.id === state.selected);
 let font;
 let distanceFont;
+const japaneseFonts = new Map();
+const japaneseFont = () => japaneseFonts.get(state.japaneseFont)?.face ?? font;
 const bundledLatin = {};
 let arial;
 let fontsLoading = true;
 const latinFace = key => (key === "arial" ? arial : null) ?? bundledLatin[key];
 const activeLatinFont = () => latinFace(state.latinFont) ? state.latinFont : Object.keys(latinFontNames).find(latinFace);
 const latinFont = () => latinFace(activeLatinFont());
-const itemGeometry = (item, linkedLength) => geometryFor(item, font, latinFace(item.latinFont) ?? latinFont() ?? font, linkedLength, distanceFont);
+const itemGeometry = (item, linkedLength, japanese = japaneseFont()) =>
+  geometryFor(item, japanese, latinFace(item.latinFont) ?? latinFont() ?? japanese, linkedLength, distanceFont, latinFace);
 const hasLatinFontSetting = kind => isPlainTextFigure(kind) || ["text", "distance", "route", "roadname", "expressway"].includes(kind);
 let elements;
 let artwork;
@@ -630,11 +636,21 @@ function renderStartPreviews(cards) {
 
 function templatePreviewSvg(template, prefix) {
   const items = starterItems(template);
-  const geometry = Object.fromEntries(items.map(item => [item.id, itemGeometry(item)]));
+  const geometry = Object.fromEntries(items.map(item => [item.id, itemGeometry(item, undefined, font)]));
   const { width, height } = template;
   const { defs, painted } = drawSign({ ...template, blue: template.boardColor }, items, geometry,
     template.innerFrame ? frames.edge : frames.line, prefix);
   return svgNode("svg", { viewBox: `0 0 ${width} ${height}`, width, height }, [defs, painted]);
+}
+
+function showcaseTemplate() {
+  return templateFor("drawing-junction-roadname", "cross");
+}
+
+async function showcasePreviewSvg() {
+  await ensureEditorFonts();
+  if (!font || !latinFont()) throw new Error("Preview fonts unavailable");
+  return templatePreviewSvg(showcaseTemplate(), "showcase-");
 }
 
 const svg = svgNode("svg", { tabindex: "0", "aria-label": "標識プレビュー" });
@@ -674,7 +690,7 @@ const extraCards = [...selectableTemplates].filter(([id]) => !staticCardIds.has(
   return card;
 });
 byId("start-choices").append(...extraCards);
-setupLibrary();
+setupLibrary(showcasePreviewSvg);
 byId("start-choices").addEventListener("click", event => {
   const selected = event.target.closest("[data-start-template]")?.dataset.startTemplate;
   if (selected !== "blank" && !selectableTemplates.has(selected)) return;
@@ -779,6 +795,12 @@ function syncPosition() {
 const itemSizeFieldScale = item => item.kind === "route" ? 1 : (item.figureScale ?? 1);
 
 function syncItemSize(item) {
+  const part = selectedBadgeStyle(item);
+  if (part) {
+    Object.assign(controls.size, { min: 5, step: "any", value: roundTenth(part.size ?? 100) });
+    controls.size.removeAttribute("max");
+    return;
+  }
   const [min, max] = sizeLimits[item.kind];
   const factor = itemSizeFieldScale(item);
   Object.assign(controls.size, {
@@ -813,10 +835,15 @@ function badgePartStyle(item, key, writable = false) {
   return ((item.badgeParts ??= {})[key] ??= {});
 }
 
+function selectedBadgeStyle(item, writable = false) {
+  if (item?.kind !== "expressway" || !selectedBadgePart || item.badgeParts?.[selectedBadgePart]?.hidden) return null;
+  return badgePartStyle(item, selectedBadgePart, writable);
+}
+
 function textBoxEditor(item, writable = false) {
   if (item?.kind === "textbox" || item?.kind === "enclosure") return { style: item, defaults: {}, scale: figureSizeScale(item), background: currentBlue() };
-  if (item?.kind !== "expressway" || !selectedBadgePart) return null;
-  const style = badgePartStyle(item, selectedBadgePart, writable);
+  const style = selectedBadgeStyle(item, writable);
+  if (!style) return null;
   return { style, defaults: expresswayPanel.parts[selectedBadgePart].style,
     scale: figureSizeScale(item) * (style.size ?? 100) / 100, background: expresswayPanel.color };
 }
@@ -844,11 +871,11 @@ const badgeDimensions = [["expressway-width", "badgeWidth"], ["expressway-height
 function syncExpressway(item, { box }) {
   byId("expressway-width").value = roundTenth(box.x2 - box.x1);
   byId("expressway-height").value = roundTenth(box.y2 - box.y1);
-  if (!selectedBadgePart) return;
-  const part = badgePartStyle(item, selectedBadgePart), profile = expresswayPanel.parts[selectedBadgePart];
+  const part = selectedBadgeStyle(item);
+  if (!part) return;
+  const profile = expresswayPanel.parts[selectedBadgePart];
   byId("expressway-x").value = roundTenth((part.x ?? profile.x) * figureSizeScale(item));
   byId("expressway-y").value = roundTenth((part.y ?? profile.y) * figureSizeScale(item));
-  byId("expressway-size").value = roundTenth(part.size ?? 100);
 }
 
 function syncTextLineGap(item) {
@@ -962,8 +989,13 @@ function syncInspector() {
   byId("selection-hint").hidden = Boolean(item) || multiple || Number.isInteger(selectedArrow);
   if (!item || multiple) return;
   const { kind } = item;
-  byId("item-latin-font-field").hidden = !hasLatinFontSetting(kind);
-  controls.itemLatinFont.value = item.latinFont ?? "";
+  const badgePart = selectedBadgeStyle(item);
+  const deletedPart = kind === "expressway" && Boolean(item.badgeParts?.[selectedBadgePart]?.hidden);
+  const remove = byId("remove");
+  remove.textContent = selectedBadgePart ? `${expresswayPanel.parts[selectedBadgePart].label}を削除` : "項目を削除";
+  remove.disabled = deletedPart;
+  byId("item-latin-font-field").hidden = deletedPart || !hasLatinFontSetting(kind);
+  controls.itemLatinFont.value = (badgePart ?? item).latinFont ?? "";
   byId("item-title").textContent = kindLabel[kind];
   byId("text-fields").hidden = kind !== "text";
   for (const input of [controls.roman, controls.lineGap, controls.japaneseWidth, controls.romanWidth]) {
@@ -971,9 +1003,10 @@ function syncInspector() {
   }
   byId("single-text-field").hidden = kind !== "label";
   byId("box-text-field").hidden = kind !== "textbox";
-  byId("letter-spacing-field").hidden = !hasJapaneseSpacing(kind);
+  const badgeName = badgePart && selectedBadgePart === "name";
+  byId("letter-spacing-field").hidden = !hasJapaneseSpacing(kind) && !badgeName;
   byId("text-markup-help").hidden = !["text", "label", "textbox", "roadname", "expressway", "distance"].includes(kind);
-  controls.spacing.value = item.spacing ?? "";
+  controls.spacing.value = (badgeName ? badgePart.spacing ?? item.spacing : item.spacing) ?? "";
   byId("text-box-fields").hidden = !textBoxEditor(item);
   byId("text-box-width-label").textContent = kind === "enclosure" ? "囲いの幅" : "枠の最小幅";
   byId("text-box-height-label").textContent = kind === "enclosure" ? "囲いの高さ" : "枠の最小高さ";
@@ -982,13 +1015,25 @@ function syncInspector() {
       !["text-box-width", "text-box-height", "text-box-border-width", "text-box-border-color"].includes(input.id);
   }
   byId("expressway-fields").hidden = kind !== "expressway";
-  byId("expressway-part-fields").hidden = !selectedBadgePart;
-  byId("expressway-part").value = selectedBadgePart;
+  byId("expressway-part-fields").hidden = !badgePart;
+  byId("restore-expressway-part").hidden = !deletedPart;
+  const partSelect = byId("expressway-part");
+  partSelect.value = selectedBadgePart;
+  if (kind === "expressway") {
+    for (const option of partSelect.options) {
+      if (!option.value) continue;
+      const { label } = expresswayPanel.parts[option.value];
+      option.textContent = item.badgeParts?.[option.value]?.hidden ? `${label}（削除済み）` : label;
+    }
+  }
   byId("distance-field").hidden = kind !== "distance";
+  byId("distance-digit-style-field").hidden = !hasDistanceDigitStyle(kind);
+  controls.distanceDigitStyle.value = item.distanceDigitStyle ?? "";
   byId("route-fields").hidden = kind !== "route";
   byId("badge-fields").hidden = kind !== "roadname" && kind !== "expressway";
-  byId("badge-code-label").hidden = kind !== "expressway";
-  byId("badge-subtitle-label").hidden = kind !== "expressway";
+  controls.badgeName.closest("label").hidden = kind === "expressway" && Boolean(item.badgeParts?.name?.hidden);
+  byId("badge-code-label").hidden = kind !== "expressway" || Boolean(item.badgeParts?.code?.hidden);
+  byId("badge-subtitle-label").hidden = kind !== "expressway" || Boolean(item.badgeParts?.subtitle?.hidden);
   const roadnameProfile = kind === "roadname" && /^119-[abc]$/.test(item.roadnameDrawing ?? "") ? item.roadnameDrawing : "";
   byId("roadname-tips-label").hidden = kind !== "roadname" || Boolean(roadnameProfile);
   byId("roadname-roman-field").hidden = !["119-a", "119-b"].includes(roadnameProfile);
@@ -996,11 +1041,15 @@ function syncInspector() {
   syncRoadNameMargin(item);
   if (roadnameProfile) byId("roadname-margin-label").hidden = true;
   byId("bridge-fields").hidden = kind !== "bridge";
-  byId("size-label").textContent = kind === "route" ? "番号の大きさ" : kind === "expressway" ? "札全体の大きさ"
+  byId("size-control").hidden = deletedPart;
+  byId("size-label").textContent = kind === "route" ? "番号の大きさ" : kind === "expressway" && !badgePart ? "札全体の大きさ"
     : kind === "enclosure" ? "囲い全体の大きさ" : kind === "specimen" ? "取り込み画像の大きさ"
     : kind === "noentry" || kind === "bridge" || Object.hasOwn(pictogramPaths, kind) ? "マークの大きさ" : "文字の大きさ";
-  byId("width-control").hidden = !hasTextWidth(kind);
-  if (hasTextWidth(kind)) controls.textWidth.value = item.widthScale;
+  byId("width-control").hidden = !badgePart && !hasTextWidth(kind);
+  byId("width-label").textContent = badgePart ? "文字の横幅" : "全体の横幅";
+  if (badgePart || hasTextWidth(kind)) controls.textWidth.value = (badgePart ?? item).widthScale ?? 100;
+  byId("height-control").hidden = !badgePart;
+  if (badgePart) controls.textHeight.value = badgePart.heightScale ?? 100;
   syncItemSize(item);
   if (kind === "route") {
     controls.route.value = item.route;
@@ -1029,6 +1078,7 @@ function syncInspector() {
 }
 
 function syncBoard() {
+  syncJapaneseFonts();
   const template = currentTemplate();
   const choice = template.directionLayout ? directionLayoutDefaults[template.code]
     : template.capsuleModule ? "drawing-114-b-100-5"
@@ -1325,7 +1375,9 @@ function render() {
   const template = currentTemplate();
   const name = projectTitle(state);
   if (byId("project-name").textContent !== name) byId("project-name").textContent = name;
-  byId("duplicate-selection").disabled = byId("delete-selection").disabled = !selectionCount();
+  byId("duplicate-selection").disabled = !selectionCount();
+  byId("delete-selection").disabled = !selectionCount() ||
+    Boolean(selectedBadgePart && selectedItem()?.badgeParts?.[selectedBadgePart]?.hidden);
   const frame = currentFrame();
   const items = currentItems();
   const sources = items.some(item => item.kind === "bridge") ? bridgeSources(template) : [];
@@ -1431,19 +1483,19 @@ function render() {
     const pivot = template.arrowPivots[selectedArrow];
     hitTargets.push(svgNode("polygon", { points: [0, 1, 3, 2].map(i => pivot.corners[i].join(",")).join(" "), class: "scale-outline" }));
   }
-  for (const id of selectedIds) if (elements[id]) hitTargets.push(boxRect(id === selected?.id && badgePartBox ? badgePartBox : elements[id].box, selectionCount() === 1 ? 0 : 19, {
+  for (const id of selectedIds) if (elements[id] && (!selectedBadgePart || badgePartBox)) hitTargets.push(boxRect(badgePartBox ?? elements[id].box, selectionCount() === 1 ? 0 : 19, {
     fill: "none", stroke: "#8ee8ff", "stroke-width": 2, "vector-effect": "non-scaling-stroke",
     "stroke-dasharray": "5 4", "pointer-events": "none", rx: 12,
   }));
-  if (selected && selectionCount() <= 1 && (hasTextWidth(selected.kind) || selected.kind === "textbox")) {
-    const box = elements[selected.id].box;
+  if (selected && selectionCount() <= 1 && (badgePartBox || hasTextWidth(selected.kind) || selected.kind === "textbox")) {
+    const box = badgePartBox ?? elements[selected.id].box;
     for (const [side, x] of [["left", box.x1], ["right", box.x2]]) {
       const handleWidth = svgUiLength(14), handleHeight = svgUiLength(20);
       hitTargets.push(svgNode("rect", { x: x - handleWidth / 2, y: (box.y1 + box.y2) / 2 - handleHeight / 2,
         width: handleWidth, height: handleHeight, rx: svgUiLength(2), class: "width-handle", "data-width-handle": side }));
     }
   }
-  if (selectionCount() === 1 && (chosenArrow || selected)) {
+  if (selectionCount() === 1 && (chosenArrow || (selected && (!selectedBadgePart || badgePartBox)))) {
     const corners = chosenArrow ? template.arrowPivots[selectedArrow].corners : boxAnchors(badgePartBox ?? elements[selected.id].box).slice(0, 4);
     hitTargets.push(...scaleHandles(corners));
     const ends = selected && elements[selected.id].endShape?.ends;
@@ -1496,8 +1548,10 @@ function render() {
     const { box, unsupported, visible } = elements[id];
     return unsupported.length || (visible && !onBoard(box, template.height, template.width));
   });
+  const importedJapanese = japaneseFonts.get(state.japaneseFont);
+  const missingJapanese = !japaneseFont() || (state.japaneseFont && !importedJapanese?.face);
   const missingLatin = !latinFont() && usesLatinFont(layers);
-  setOutputDisabled(!font || missingLatin || invalid.length > 0, !font || missingLatin);
+  setOutputDisabled(missingJapanese || missingLatin || invalid.length > 0, missingJapanese || missingLatin);
   byId("save-project").disabled = false;
   const activeFont = activeLatinFont();
   for (const select of [controls.latinFont, controls.itemLatinFont]) {
@@ -1506,6 +1560,7 @@ function render() {
   controls.latinFont.disabled = !activeFont;
   controls.latinFont.value = activeFont ?? state.latinFont;
   controls.itemLatinFont.disabled = !activeFont;
+  controls.distanceDigitStyle.querySelector('[value="thin"]').disabled = !distanceFont;
   controls.reset.disabled = !selected || (!selected.dx && !selected.dy);
   const transforms = state.arrowTransforms[layoutKey(state.id, state.junction)] ?? {};
   controls.resetLayout.disabled = !items.some(({ dx, dy }) => dx || dy) && !Object.values(lengths).some(value => Number.isFinite(value) && value !== 0)
@@ -1517,11 +1572,15 @@ function render() {
         arrowheadFields.some(([, key, minimum]) => arrowheadFactor(entry, key, minimum) !== defaultArrowheadFactor);
     });
   const visibleElements = Object.fromEntries(layers.map(item => [item.id, elements[item.id]]));
-  controls.selectionStatus.textContent = selected && font && selectionCount() <= 1 ? warningsFor(selected.id, template, visibleElements, frame) : "";
-  if (!font || missingLatin) {
+  controls.selectionStatus.textContent = selected && japaneseFont() && selectionCount() <= 1 ? warningsFor(selected.id, template, visibleElements, frame) : "";
+  if (state.japaneseFont && !importedJapanese?.face) {
+    controls.fontStatus.textContent = importedJapanese?.failed
+      ? "保存した日本語書体を読み込めませんでした。板面の書体設定で読み込み直すか、標準の書体を選んでください。"
+      : "保存した日本語書体を読み込んでいます。";
+  } else if (missingJapanese || missingLatin) {
     controls.fontStatus.textContent = fontsLoading
       ? "書体を読み込んでいます。"
-      : `${!font ? "日本語" : "英数字"}の書体を読み込めませんでした。ページを再読み込みしてください。`;
+      : `${missingJapanese ? "日本語" : "英数字"}の書体を読み込めませんでした。ページを再読み込みしてください。`;
   } else {
     controls.fontStatus.textContent = invalid.length
       ? `${invalid.map(itemLabel).join("、")}の位置や文字を調整すると、画像を書き出せます。`
@@ -2172,7 +2231,7 @@ function hideArrow(index) {
     entries[index] = { hidden: true };
   } else (entries[index] ??= {}).hidden = true;
 }
-function deleteSelection() {
+function deleteSelection({ wholeBadge = false } = {}) {
   const items = currentItems();
   if (selectionCount() > 1) {
     for (let i = items.length - 1; i >= 0; i--) if (selectedIds.has(items[i].id)) items.splice(i, 1);
@@ -2186,6 +2245,15 @@ function deleteSelection() {
   }
   const index = items.findIndex(item => item.id === state.selected);
   if (index >= 0) {
+    if (!wholeBadge && selectedBadgePart && items[index].kind === "expressway") {
+      const part = selectedBadgeStyle(items[index], true);
+      if (!part) return;
+      part.hidden = true;
+      history.group = null;
+      syncInspector();
+      refresh();
+      return;
+    }
     items.splice(index, 1);
     selectItem("");
   } else if (Number.isInteger(selectedArrow)) {
@@ -2261,7 +2329,8 @@ svg.addEventListener("dblclick", event => {
   }
   const fields = { text: controls.place, label: controls.singleText, textbox: controls.boxText,
     roadname: controls.badgeName, expressway: controls.badgeName, distance: controls.distance, route: controls.number };
-  const field = fields[item.kind];
+  const badgeFields = { name: controls.badgeName, code: controls.badgeCode, subtitle: controls.badgeSubtitle };
+  const field = item.kind === "expressway" && selectedBadgePart ? badgeFields[selectedBadgePart] : fields[item.kind];
   if (!field) return;
   workspace.classList.remove("hide-inspector");
   byId("toggle-inspector").setAttribute("aria-expanded", "true");
@@ -2294,7 +2363,7 @@ function copySelection(cut) {
   clipboard = { ...structuredClone({ items, arrows, bounds }), nextOffset: cut ? 0 : 55 };
   if (cut) {
     history.group = null;
-    deleteSelection();
+    deleteSelection({ wholeBadge: true });
   }
   byId("clipboard-status").textContent = `${boxes.length}項目を${cut ? "切り取り" : "コピー"}ました。`;
 }
@@ -2361,7 +2430,7 @@ document.addEventListener("keydown", event => {
 
 document.addEventListener("keydown", event => {
   if (event.target.closest?.("dialog")) return;
-  if (byId("editor-workspace").hidden || event.key !== "Delete" || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || drawingRoad) return;
+  if (byId("editor-workspace").hidden || event.key !== "Delete" || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || drawingRoad || drag) return;
   const target = event.target;
   if (target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName)) return;
   if (!selectionCount() && !selectedItem() && !Number.isInteger(selectedArrow)) return;
@@ -2434,6 +2503,17 @@ byId("expressway-part").addEventListener("change", event => {
   render();
 });
 
+byId("restore-expressway-part").addEventListener("click", () => {
+  const item = selectedItem();
+  const part = item?.badgeParts?.[selectedBadgePart];
+  if (item?.kind !== "expressway" || !part?.hidden) return;
+  delete part.hidden;
+  history.group = null;
+  syncInspector();
+  refresh();
+  byId("expressway-part").focus({ preventScroll: true });
+});
+
 for (const [id, key] of badgeDimensions) {
   byId(id).addEventListener("change", event => {
     const item = selectedItem();
@@ -2451,7 +2531,7 @@ for (const axis of ["x", "y"]) {
   byId(`expressway-${axis}`).addEventListener("change", event => {
     const item = selectedItem();
     const value = event.target.valueAsNumber;
-    if (item?.kind !== "expressway" || !selectedBadgePart) return;
+    if (!selectedBadgeStyle(item)) return;
     if (!Number.isFinite(value)) { syncExpressway(item, elements[item.id]); return; }
     const part = badgePartStyle(item, selectedBadgePart), profile = expresswayPanel.parts[selectedBadgePart];
     const delta = value - (part[axis] ?? profile[axis]) * figureSizeScale(item);
@@ -2459,17 +2539,6 @@ for (const axis of ["x", "y"]) {
     nudgeBadgePart(item, selectedBadgePart, axis === "x" ? delta : 0, axis === "y" ? delta : 0);
   });
 }
-
-byId("expressway-size").addEventListener("change", event => {
-  const item = selectedItem();
-  const size = event.target.valueAsNumber;
-  if (item?.kind !== "expressway" || !selectedBadgePart) return;
-  if (size >= 5 && Number.isFinite(size)) {
-    badgePartStyle(item, selectedBadgePart, true).size = size;
-    history.group = null;
-    nudgeBadgePart(item, selectedBadgePart, 0, 0, true);
-  } else syncExpressway(item, elements[item.id]);
-});
 
 controls.route.addEventListener("change", () => {
   const item = selectedItem();
@@ -2532,6 +2601,13 @@ controls.size.addEventListener("input", () => {
   const item = selectedItem();
   const value = controls.size.valueAsNumber;
   if (!item || !Number.isFinite(value)) return;
+  if (selectedBadgePart) {
+    const part = selectedBadgeStyle(item, true);
+    if (!part) return;
+    part.size = Math.max(5, value);
+    nudgeBadgePart(item, selectedBadgePart, 0, 0, true);
+    return;
+  }
   const factor = itemSizeFieldScale(item);
   item.size = normalizeSize(item.kind, factor === 1 ? Math.round(value) : value / factor);
   if (item.kind === "route") item.autoSize = false;
@@ -2545,14 +2621,22 @@ controls.size.addEventListener("blur", () => {
 });
 controls.spacing.addEventListener("input", () => {
   const item = selectedItem();
-  if (!hasJapaneseSpacing(item?.kind)) return;
   const value = controls.spacing.valueAsNumber;
-  item.spacing = Number.isFinite(value) ? Math.max(-100, Math.min(400, value)) : null;
+  const spacing = Number.isFinite(value) ? Math.max(-100, Math.min(400, value)) : null;
+  if (hasJapaneseSpacing(item?.kind)) item.spacing = spacing;
+  else if (selectedBadgePart === "name" && selectedBadgeStyle(item)) {
+    const part = selectedBadgeStyle(item, true);
+    if (spacing === null) delete part.spacing;
+    else part.spacing = spacing;
+  } else return;
   refresh();
 });
 controls.spacing.addEventListener("blur", () => {
   const item = selectedItem();
   if (hasJapaneseSpacing(item?.kind)) controls.spacing.value = item.spacing ?? "";
+  else if (selectedBadgePart === "name" && selectedBadgeStyle(item)) {
+    controls.spacing.value = selectedBadgeStyle(item).spacing ?? item.spacing ?? "";
+  }
 });
 controls.lineGap.addEventListener("input", () => {
   const item = selectedItem();
@@ -2581,17 +2665,23 @@ for (const [input, key] of [[controls.japaneseWidth, "japaneseWidthScale"], [con
     if (item?.kind === "text") input.value = item[key] ?? (isRoman ? "" : 100);
   });
 }
-controls.textWidth.addEventListener("input", () => {
-  const item = selectedItem();
-  const value = controls.textWidth.valueAsNumber;
-  if (!item || !Number.isFinite(value)) return;
-  item.widthScale = normalizeTextWidth(value);
-  refresh();
-});
-controls.textWidth.addEventListener("blur", () => {
-  const item = selectedItem();
-  if (item) controls.textWidth.value = item.widthScale;
-});
+for (const [input, key] of [[controls.textWidth, "widthScale"], [controls.textHeight, "heightScale"]]) {
+  const selectedTextStyle = (item, writable = false) => selectedBadgePart
+    ? selectedBadgeStyle(item, writable)
+    : key === "widthScale" && hasTextWidth(item?.kind) ? item : null;
+  input.addEventListener("input", () => {
+    const value = input.valueAsNumber;
+    if (!Number.isFinite(value)) return;
+    const style = selectedTextStyle(selectedItem(), true);
+    if (!style) return;
+    style[key] = normalizeTextWidth(value);
+    refresh();
+  });
+  input.addEventListener("blur", () => {
+    const style = selectedTextStyle(selectedItem());
+    if (style) input.value = style[key] ?? 100;
+  });
+}
 
 function move(item, dx, dy, updateFields = true) {
   Object.assign(item, constrain(elements[item.id].bounds, currentTemplate().height, dx, dy, currentTemplate().width));
@@ -3027,19 +3117,20 @@ function setBadgePartOffset(item, key, base, [dx, dy]) {
 function nudgeBadgePart(item, key, dx, dy, measure = false) {
   const info = measure ? itemGeometry(item) : elements[item.id];
   const { interior, parts } = info.expresswayWorld;
+  if (!parts[key]) return;
   const offset = badgePartOffset(parts[key], interior, [dx, dy]);
   if (offset.some(Boolean)) setBadgePartOffset(item, key, badgePartStyle(item, key), offset);
   refresh();
 }
 
-function startBadgeEdit(item, key, corner, event, initialState) {
+function startBadgeEdit(item, key, corner, event, initialState, widthHandle) {
   const geometry = elements[item.id];
   const { interior, parts } = geometry.expresswayWorld;
   const box = key ? parts[key] : geometry.box;
   const corners = boxAnchors(box);
   drag = {
     pointer: event.pointerId, initialState, start: pointerPosition(event),
-    badgeEdit: { item, key, box, interior, base: key ? { ...badgePartStyle(item, key) } : { ...item },
+    badgeEdit: { item, key, box, interior, widthHandle, base: key ? { ...badgePartStyle(item, key) } : { ...item },
       anchor: corner === null ? null : corners[3 - corner], handle: corners[corner],
       targets: [...boxAnchors(interior), ...Object.entries(parts).filter(([id]) => id !== key).flatMap(([, bounds]) => boxAnchors(bounds))] },
   };
@@ -3049,7 +3140,7 @@ function startBadgeEdit(item, key, corner, event, initialState) {
 }
 
 function moveBadgeEdit(dx, dy, event) {
-  const { item, key, box, interior, base, anchor, handle, targets } = drag.badgeEdit;
+  const { item, key, box, interior, widthHandle, base, anchor, handle, targets } = drag.badgeEdit;
   if (!dx && !dy) {
     if (!drag.moved) return;
     const original = drag.initialState.layouts[layoutKey(state.id, state.junction)].find(({ id }) => id === item.id);
@@ -3059,6 +3150,18 @@ function moveBadgeEdit(dx, dy, event) {
     }
     drag.moved = false;
     drag.guides = [];
+  } else if (widthHandle) {
+    const sign = widthHandle === "right" ? 1 : -1;
+    const width = box.x2 - box.x1;
+    const widthScale = normalizeTextWidth((base.widthScale ?? 100) * (1 + sign * dx / Math.max(1, width)));
+    const part = badgePartStyle(item, key, true);
+    part.widthScale = widthScale;
+    setBadgePartOffset(item, key, base, [0, 0]);
+    const next = itemGeometry(item).expresswayWorld;
+    const updated = next.parts[key];
+    const shift = widthHandle === "right" ? box.x1 - updated.x1 : box.x2 - updated.x2;
+    setBadgePartOffset(item, key, base, badgePartOffset(updated, next.interior, [shift, 0]));
+    drag.moved = true;
   } else if (!anchor) {
     drag.moved = true;
     const input = dragDelta(dx, dy, event.shiftKey);
@@ -3099,6 +3202,10 @@ function moveBadgeEdit(dx, dy, event) {
       item.dx = base.dx + anchor[0] + Math.sign(vx) * w / 2 - cx;
       item.dy = base.dy + anchor[1] + Math.sign(vy) * h / 2 - cy;
     }
+  }
+  if (key && (widthHandle || anchor)) {
+    controls.textWidth.value = badgePartStyle(item, key).widthScale ?? 100;
+    syncItemSize(item);
   }
   syncPosition();
   refresh();
@@ -3622,6 +3729,10 @@ svg.addEventListener("pointerdown", event => {
   }
   if (widthHandle && selectedItem()) {
     const item = selectedItem();
+    if (selectedBadgeStyle(item)) {
+      startBadgeEdit(item, selectedBadgePart, null, event, initialState, widthHandle);
+      return;
+    }
     const box = elements[item.id].box;
     drag = { widthHandle, item, box, pointer: event.pointerId, start: pointerPosition(event),
       widthScale: item.widthScale, dx: item.dx, dy: item.dy, width: box.x2 - box.x1, initialState };
@@ -3853,12 +3964,79 @@ const openReflection = setupSignOutput(byId, () => {
 }, currentTemplate, extension => state.junction === "cross" ? `aokan-${state.id}.${extension}`
   : `aokan-${state.id}-${state.junction}.${extension}`);
 byId("showcase-preview").addEventListener("click", () => {
-  const template = templateFor("drawing-junction-roadname", "cross");
-  openReflection(template, async () => {
-    await ensureEditorFonts();
-    if (!font || !latinFont()) throw new Error("Preview fonts unavailable");
-    return templatePreviewSvg(template, "showcase-");
-  });
+  openReflection(showcaseTemplate(), showcasePreviewSvg);
+});
+
+async function parseJapaneseFont(file) {
+  const face = window.opentype.parse(await file.arrayBuffer());
+  const glyph = face.charToGlyph("国");
+  const bounds = glyph.getPath(0, 0, face.unitsPerEm).getBoundingBox();
+  if (!glyph.index || !(bounds.y2 > bounds.y1)) throw new Error("Japanese glyph unavailable");
+  const family = face.names.preferredFamily ?? face.names.fontFamily;
+  return { face, name: family?.ja ?? family?.en ?? file.name };
+}
+
+function syncJapaneseFonts() {
+  const id = state.japaneseFont;
+  if (id && !japaneseFonts.has(id)) {
+    const entry = {};
+    japaneseFonts.set(id, entry);
+    readJapaneseFontFile(id).then(parseJapaneseFont).then(font => Object.assign(entry, font)).catch(() => {
+      entry.failed = true;
+    }).finally(() => {
+      syncJapaneseFonts();
+      if (state.japaneseFont === id && !workspace.hidden) render();
+    });
+  }
+  const options = [...japaneseFonts].filter(([key, entry]) => key === id || entry.face)
+    .map(([key, entry]) => new Option(entry.name ?? "保存した日本語書体", String(key)));
+  controls.japaneseFont.replaceChildren(new Option("標準の日本語書体", ""), ...options);
+  controls.japaneseFont.value = id ? String(id) : "";
+}
+
+controls.japaneseFont.addEventListener("change", () => {
+  const id = Number(controls.japaneseFont.value);
+  if (id && !japaneseFonts.get(id)?.face) return;
+  if (id) state.japaneseFont = id;
+  else delete state.japaneseFont;
+  controls.japaneseFontStatus.textContent = "";
+  refresh();
+});
+
+controls.japaneseFontFile.addEventListener("change", async () => {
+  const file = controls.japaneseFontFile.files[0];
+  if (!file) return;
+  const layouts = state.layouts;
+  controls.japaneseFontFile.disabled = true;
+  controls.japaneseFontStatus.textContent = "日本語フォントを読み込んでいます。";
+  let loaded;
+  try {
+    loaded = await parseJapaneseFont(file);
+    const id = await saveJapaneseFontFile(file);
+    japaneseFonts.set(id, loaded);
+    controls.japaneseFontStatus.textContent = "";
+    if (state.layouts === layouts) {
+      state.japaneseFont = id;
+      refresh();
+    }
+    syncJapaneseFonts();
+  } catch {
+    controls.japaneseFontStatus.textContent = loaded
+      ? "ブラウザーにフォントを保存できませんでした。"
+      : "日本語の文字を含む TTF または OTF ファイルを選んでください。";
+  } finally {
+    controls.japaneseFontFile.value = "";
+    controls.japaneseFontFile.disabled = false;
+  }
+});
+
+controls.distanceDigitStyle.addEventListener("change", () => {
+  const item = selectedItem();
+  const style = controls.distanceDigitStyle.value;
+  if (!item || !hasDistanceDigitStyle(item.kind)) return;
+  if (style) item.distanceDigitStyle = style;
+  else delete item.distanceDigitStyle;
+  refresh();
 });
 
 async function loadArial(getFile, errorMessage) {
@@ -3902,8 +4080,10 @@ controls.itemLatinFont.addEventListener("change", () => {
   const item = selectedItem();
   const key = controls.itemLatinFont.value;
   if (!item || !hasLatinFontSetting(item.kind) || (key && !latinFace(key))) return;
-  if (key) item.latinFont = key;
-  else delete item.latinFont;
+  if (selectedBadgePart && !selectedBadgeStyle(item)) return;
+  const style = selectedBadgeStyle(item, true) ?? item;
+  if (key) style.latinFont = key;
+  else delete style.latinFont;
   refresh();
 });
 

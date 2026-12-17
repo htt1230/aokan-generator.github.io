@@ -1,3 +1,5 @@
+import { createReflectiveFace, rasterize } from "./sign-output.js";
+
 const get = id => document.getElementById(id);
 const icons = {
   home: "M3 11 12 3l9 8v10h-6v-7H9v7H3Z",
@@ -95,7 +97,7 @@ function filterList(input, buttons, entries, empty, key, after) {
   update();
 }
 
-export function setupLibrary() {
+export function setupLibrary(createShowcaseSvg) {
   for (const node of document.querySelectorAll("[data-icon]")) node.prepend(icon(node.dataset.icon));
   const showcase = get("showcase");
   const startScreen = get("start-screen");
@@ -126,54 +128,78 @@ export function setupLibrary() {
   backgroundLayout.observe(startScreen);
   backgroundLayout.observe(showcase);
   updateBackground();
-  const motion = get("showcase-motion");
   const plate = get("showcase-plate");
+  const scene = showcase.querySelector(".showcase-scene");
+  const surface = get("showcase-surface");
   const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
-  let rotate = !motionPreference.matches;
+  let drawSurface, surfaceFrame, surfaceLoading;
+  let lastDraw = -Infinity;
   let inView = false;
-  let spinning = false;
-  let spinQueued = false;
-  function syncShowcaseMotion() {
-    showcase.classList.toggle("is-rotating", rotate && inView && !spinning);
-    motion.textContent = rotate ? "回転を停止" : "回転を再生";
+  let swaying = false;
+  let swayQueued = false;
+  const yawOf = style => parseFloat(style.rotate.split(" ").at(-1));
+  function updateSurface(time) {
+    surfaceFrame = undefined;
+    if (!inView || !drawSurface) return;
+    const moving = !motionPreference.matches || swaying;
+    if (!moving || time - lastDraw >= 1000 / 36) {
+      const style = getComputedStyle(plate);
+      const normal = new DOMMatrixReadOnly(style.transform);
+      const pitch = -Math.asin(normal.m32) * 180 / Math.PI;
+      drawSurface(pitch, yawOf(style));
+      surface.hidden = false;
+      lastDraw = time;
+    }
+    if (moving) surfaceFrame = requestAnimationFrame(updateSurface);
   }
-  async function spinPlate() {
-    if (spinning) {
-      spinQueued = true;
+  async function loadSurface() {
+    const svg = await createShowcaseSvg();
+    const { width, height } = svg.viewBox.baseVal;
+    const w = 800, h = Math.round(w * height / width);
+    const bitmap = document.createElement("canvas");
+    await rasterize(svg, bitmap, w, h);
+    drawSurface = createReflectiveFace(surface, bitmap, w, h);
+    syncShowcaseMotion();
+  }
+  function syncShowcaseMotion() {
+    showcase.classList.toggle("is-rotating", inView && !motionPreference.matches && !swaying);
+    if (inView && drawSurface) surfaceFrame ??= requestAnimationFrame(updateSurface);
+  }
+  async function swayPlate() {
+    if (swaying) {
+      swayQueued = true;
       return;
     }
-    spinning = true;
+    swaying = true;
     syncShowcaseMotion();
+    const angle = yawOf(getComputedStyle(plate));
+    const oppositeAngle = angle < 0 ? 20 : -20;
+    const keyframes = [angle, oppositeAngle, angle].map(yaw => ({
+      rotate: `y ${yaw}deg`,
+      easing: "ease-in-out",
+    }));
     try {
-      await plate.animate([{ rotate: "y 0deg" }, { rotate: "y -360deg" }], {
-        duration: 850,
-        easing: "cubic-bezier(.42, 0, .58, 1)",
-      }).finished;
+      await plate.animate(keyframes, 1400).finished;
     } finally {
-      spinning = false;
-      if (spinQueued && inView) {
-        spinQueued = false;
-        void spinPlate();
+      swaying = false;
+      if (swayQueued && inView) {
+        swayQueued = false;
+        void swayPlate();
       } else {
-        spinQueued = false;
+        swayQueued = false;
         syncShowcaseMotion();
       }
     }
   }
-  get("showcase-spin").addEventListener("click", spinPlate);
-  motion.addEventListener("click", () => {
-    rotate = !rotate;
-    syncShowcaseMotion();
-  });
-  motionPreference.addEventListener("change", event => {
-    rotate = !event.matches;
-    syncShowcaseMotion();
-  });
+  get("showcase-spin").addEventListener("click", swayPlate);
+  motionPreference.addEventListener("change", syncShowcaseMotion);
+  const fadeThreshold = 0.18;
   new IntersectionObserver(([entry]) => {
     inView = entry.isIntersecting;
+    scene.classList.toggle("is-faded", entry.intersectionRatio < fadeThreshold);
+    if (inView) surfaceLoading ??= loadSurface().catch(() => {});
     syncShowcaseMotion();
-  }).observe(showcase);
-  motion.hidden = false;
+  }, { root: startScreen, threshold: [0, fadeThreshold] }).observe(scene);
   syncShowcaseMotion();
   const grid = document.querySelector(".tool-grid");
   const entries = [];

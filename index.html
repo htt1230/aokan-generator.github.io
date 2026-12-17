@@ -84,7 +84,7 @@
       <div class="showcase-copy">
         <h2 id="showcase-title">
           <span class="showcase-title-lead">架空の<span class="aokanfont"><span lang="ja">青看板</span><span lang="en">aokanban</span></span>を</span><br>
-          作れちゃうんですね～これが。
+          作っちゃおう
         </h2>
         <p>地名や矢印を組み合わせて、自分の道路案内標識を。3Dプレビューで反射や裏面も見られます。</p>
         <div class="showcase-actions">
@@ -96,15 +96,14 @@
         <div class="showcase-plate" id="showcase-plate" aria-hidden="true">
           <div class="showcase-face">
             <img src="./assets/previews/drawing-junction-roadname.webp" width="365" height="280" fetchpriority="high" alt="">
+            <canvas id="showcase-surface" hidden></canvas>
           </div>
-          <div class="showcase-back"><i></i><i></i><i></i></div>
           <div class="showcase-edge showcase-edge-top"></div>
           <div class="showcase-edge showcase-edge-bottom"></div>
           <div class="showcase-edge showcase-edge-left"></div>
           <div class="showcase-edge showcase-edge-right"></div>
         </div>
-        <button id="showcase-spin" type="button" title="看板を回転" aria-label="看板を1回転させる"></button>
-        <button id="showcase-motion" type="button" aria-controls="showcase-plate" hidden>回転を停止</button>
+        <button id="showcase-spin" type="button" aria-label="看板を左右に揺らす"></button>
       </div>
     </section>
     <div class="start-heading">
@@ -380,6 +379,11 @@
             <details class="property-details">
               <summary>書体と文字サイズの既定値</summary>
               <div class="property-detail-body">
+                <label>日本語の書体<select id="japanese-font"><option value="">標準の日本語書体</option></select></label>
+                <label class="font-file">日本語フォントファイル（TTF・OTF）
+                  <input id="japanese-font-file" type="file" accept=".ttf,.otf">
+                </label>
+                <p id="japanese-font-status" class="feedback" role="status"></p>
                 <label>英数字の既定書体<select id="latin-font"></select></label>
                 <details id="arial-loader" class="font-loader">
                   <summary>端末の Arial Bold を読み込む</summary>
@@ -451,6 +455,7 @@
               <label id="box-text-field" hidden>テキストボックスの文字<textarea id="box-text" rows="3" autocomplete="off" spellcheck="false"></textarea></label>
               <div id="expressway-fields" hidden>
                 <label>編集する部分<select id="expressway-part"><option value="">緑の外枠</option><option value="code">路線番号</option><option value="name">道路名</option><option value="subtitle">英語表記</option></select></label>
+                <button id="restore-expressway-part" class="secondary" type="button" hidden>選んだ部分を復元</button>
                 <div class="field-grid">
                   <label>外枠の幅<span class="unit"><input id="expressway-width" type="number" min="1" step="any" inputmode="decimal"><span>mm</span></span></label>
                   <label>外枠の高さ<span class="unit"><input id="expressway-height" type="number" min="1" step="any" inputmode="decimal"><span>mm</span></span></label>
@@ -458,7 +463,6 @@
                 <div id="expressway-part-fields" class="field-grid" hidden>
                   <label>中心から左右<span class="unit"><input id="expressway-x" type="number" step="any" inputmode="decimal"><span>mm</span></span></label>
                   <label>中心から上下<span class="unit"><input id="expressway-y" type="number" step="any" inputmode="decimal"><span>mm</span></span></label>
-                  <label>部分の大きさ<span class="unit"><input id="expressway-size" type="number" min="5" step="any" inputmode="decimal"><span>%</span></span></label>
                 </div>
               </div>
               <div id="badge-fields" class="field-grid">
@@ -478,6 +482,13 @@
                 <label id="badge-subtitle-label">英語表記<input id="badge-subtitle" type="text" autocomplete="off"></label>
               </div>
               <label id="distance-field">距離表示<input id="distance" type="text" autocomplete="off"></label>
+              <label id="distance-digit-style-field" hidden>距離の数字の書体
+                <select id="distance-digit-style">
+                  <option value="">自動</option>
+                  <option value="thin">細字（距離表示用）</option>
+                  <option value="latin">英数字の書体に合わせる</option>
+                </select>
+              </label>
               <div id="route-fields" class="field-grid">
                 <label>路線種別
                   <select id="route">
@@ -510,11 +521,14 @@
                 <label>橋の長さ<span class="unit"><input id="bridge-length" type="number" step="0.1" inputmode="decimal"><span>mm</span></span></label>
                 <label>中央の道路幅<span class="unit"><input id="bridge-width" type="number" step="0.1" inputmode="decimal"><span>mm</span></span></label>
               </div>
-              <label class="size-control"><span id="size-label">大きさ</span>
+              <label id="size-control" class="size-control"><span id="size-label">大きさ</span>
                 <span class="unit"><input id="item-size" type="number" step="1" inputmode="numeric"><span>%</span></span>
               </label>
-              <label id="width-control" class="size-control">全体の横幅
+              <label id="width-control" class="size-control"><span id="width-label">全体の横幅</span>
                 <span class="unit"><input id="text-width" type="number" min="25" max="200" step="1" inputmode="numeric"><span>%</span></span>
+              </label>
+              <label id="height-control" class="size-control" hidden>文字の縦幅
+                <span class="unit"><input id="text-height" type="number" min="25" max="200" step="1" inputmode="numeric"><span>%</span></span>
               </label>
               <div id="text-box-fields" class="field-grid" hidden>
                 <label id="text-box-auto-fit-label" hidden><span><input id="text-box-auto-fit" type="checkbox" checked> 文字に合わせて枠を広げる</span></label>

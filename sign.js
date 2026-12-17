@@ -19,9 +19,21 @@ const kanjiWidth = 0.95;
 const shortKanjiSpacing = 105;
 const longKanjiSpacing = 20;
 
+function distanceDigitFace(item, value, distanceFont, defaultThin = item.distanceDigits) {
+  if (item.distanceDigitStyle === "thin") return distanceFont;
+  if (item.distanceDigitStyle === "latin") return null;
+  return defaultThin && !meterDistance.test(plainText(value)) ? distanceFont : null;
+}
+
 export function usesLatinFont(items) {
-  return items.some(({ place, roman, number, subtitle }) => alphanumeric.test(plainText(place)) ||
-    plainText(roman).trim() || plainText(subtitle).trim() || number);
+  return items.some(({ kind, place, roman, number, subtitle, badgeParts }) => {
+    if (kind === "expressway") {
+      return (!badgeParts?.name?.hidden && alphanumeric.test(plainText(place))) ||
+        (!badgeParts?.code?.hidden && plainText(roman).trim()) ||
+        (!badgeParts?.subtitle?.hidden && plainText(subtitle).trim());
+    }
+    return alphanumeric.test(plainText(place)) || plainText(roman).trim() || plainText(subtitle).trim() || number;
+  });
 }
 
 export function svgNode(tag, attributes = {}, children = []) {
@@ -110,7 +122,7 @@ function drawingTextGeometry(item, profile, japanese, latin, distanceFont, missi
     const text = plainText(value);
     const latinOnly = isRoman || /^[\x20-\x7e　]+$/u.test(text);
     const font = latinOnly ? latin : japanese;
-    const digits = item.distanceDigits && !meterDistance.test(plainText(place)) ? distanceFont : null;
+    const digits = distanceDigitFace(item, place, distanceFont);
     const reference = !latinOnly ? "国" : /^\d/.test(text) ? "0" : /^m$/.test(text) ? "m" : "H";
     const widthScale = (item.widthScale ?? 100) * (isRoman ? item.romanWidthScale ?? 100 : item.japaneseWidthScale ?? 100) / 10000;
     const glyphs = styledText(value);
@@ -252,7 +264,7 @@ function textBoxBounds(box) {
   return outsetBox(box.bounds, box.outer ? box.outer + box.gap : 0);
 }
 
-function expresswayGeometry(item, japanese, latin, scale, missing) {
+function expresswayGeometry(item, japanese, latin, scale, missing, lookupLatinFont) {
   const { x, y, dx, dy } = item;
   const cy = y - 65 * scale;
   const unsupported = new Set();
@@ -262,21 +274,31 @@ function expresswayGeometry(item, japanese, latin, scale, missing) {
     const style = { ...profile.style, ...saved, x: x + (saved?.x ?? profile.x) * scale, y: cy + (saved?.y ?? profile.y) * scale };
     const value = trimAsciiSpaces(styledText(item[profile.field] ?? ""));
     const name = key === "name";
-    const ink = line(name ? japanese : latin, value, style.x, style.y, profile.height * partScale, name ? "国" : "H",
-      { centered: true, mixedLatin: name ? latin : undefined, placeName: name, spacing: item.spacing });
-    missing(value, char => name && !alphanumeric.test(char) ? japanese : latin).forEach(char => unsupported.add(char));
+    const partLatin = lookupLatinFont?.(saved?.latinFont) ?? latin;
+    const height = profile.height * partScale * (saved?.heightScale ?? 100) / 100;
+    const ink = line(name ? japanese : partLatin, value, style.x, style.y, height, name ? "国" : "H",
+      { centered: true, mixedLatin: name ? partLatin : undefined, placeName: name,
+        spacing: saved?.spacing ?? item.spacing, width: (saved?.widthScale ?? 100) / (saved?.heightScale ?? 100) });
+    if (!saved?.hidden) {
+      missing(value, char => name && !alphanumeric.test(char) ? japanese : partLatin).forEach(char => unsupported.add(char));
+    }
     const box = textBoxGeometry(style, ink?.box, partScale);
     return [key, { style, ink, box, rounded: (profile.rounded ?? 0) * partScale }];
   }));
-  const inkWidth = key => parts[key].ink ? (parts[key].ink.box.x2 - parts[key].ink.box.x1) * 50 / (item.badgeParts?.[key]?.size ?? 100) : 0;
+  const inkWidth = key => {
+    const ink = parts[key]?.ink;
+    return ink ? (ink.box.x2 - ink.box.x1) * 50 / (item.badgeParts?.[key]?.size ?? 100) : 0;
+  };
   const automaticWidth = 2 * Math.max(expresswayPanel.width * scale / 2, inkWidth("name") + inkWidth("code") + 196 * scale,
     inkWidth("subtitle") + 126 * scale);
   const width = item.badgeWidth ? item.badgeWidth * scale : automaticWidth;
   const height = (item.badgeHeight ?? expresswayPanel.height) * scale;
   const stroke = Math.min(expresswayPanel.border * scale, width / 4, height / 4);
   const bounds = { x1: x - width / 2, y1: cy - height / 2, x2: x + width / 2, y2: cy + height / 2 };
+  // Keep the plate dimensions when a part is removed from the sign.
+  const visibleParts = Object.fromEntries(Object.entries(parts).filter(([, part]) => !part.style.hidden));
   return { lines: [], bounds, box: moved(bounds, dx, dy), unsupported: [...unsupported], visible: true,
-    expressway: { bounds, interior: outsetBox(bounds, -stroke), stroke, parts } };
+    expressway: { bounds, interior: outsetBox(bounds, -stroke), stroke, parts: visibleParts } };
 }
 
 function insidePolygon(x, y, points) {
@@ -384,7 +406,7 @@ function routeGeometry(item, latin) {
   };
 }
 
-function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont) {
+function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont, lookupLatinFont) {
   const { kind, x, y, dx, dy, size, place = "", roman = "" } = item;
   if (kind === "route") {
     const geometry = routeGeometry(item, latin);
@@ -456,7 +478,8 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont) 
         const unitHeight = height * (item.distanceUnitScale ?? 0.5);
         const unit = line(latin, metricDistance[1], x, center + (height - unitHeight) / 2, unitHeight, "H",
           { centered: true, rightAligned: true, width });
-        const digits = unit && line((item.distanceDigits !== false && distanceFont) || latin, metricDistance[0],
+        const digitFace = distanceDigitFace(item, value, distanceFont, item.distanceDigits !== false);
+        const digits = unit && line(digitFace ?? latin, metricDistance[0],
           unit.box.x1 - 0.1 * height * width, center, height, "0", { centered: true, rightAligned: true, width });
         const parts = [digits, unit].filter(Boolean);
         lines.push(...parts);
@@ -465,7 +488,7 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont) 
         return;
       }
       const ink = line(latinOnly ? latin : japanese, value, x, center, height, latinOnly ? "H" : "国",
-        { mixedLatin: latinOnly ? undefined : latin, digitFace: item.distanceDigits && !meterDistance.test(text) ? distanceFont : null,
+        { mixedLatin: latinOnly ? undefined : latin, digitFace: distanceDigitFace(item, value, distanceFont),
           centered: true, width: (item.widthScale ?? 100) / 100, maxWidth: availableWidth,
           placeName: item.spacing != null, spacing: item.spacing ?? null });
       if (ink) { lines.push(ink); boxes.push(ink.box); }
@@ -479,7 +502,7 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont) 
     const visible = Boolean(lines.length || (textBox && (item.boxFillMode !== "transparent" || textBox.border || textBox.outer)));
     return { lines, bounds, box: moved(bounds, dx, dy), unsupported: [...unsupported], visible, textBox };
   }
-  if (kind === "expressway") return expresswayGeometry(item, japanese, latin, scale, missing);
+  if (kind === "expressway") return expresswayGeometry(item, japanese, latin, scale, missing, lookupLatinFont);
   const unsupported = [...new Set([
     ...missing(place, char => alphanumeric.test(char) ? latin : japanese),
     ...missing(roman, () => latin),
@@ -545,7 +568,8 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont) 
     const height = Math.min(guidanceTextHeight * scale, 400 / Math.max(chars.length, 1));
     const step = height * 1.3;
     const lines = chars.map((char, i) => line(japanese, [char], x, y + offsets[i] + (i - (chars.length - 1) / 2) * step, height, "国",
-      { centered: true, mixedLatin: latin, width: (item.japaneseWidthScale ?? 100) / 100 }));
+      { centered: true, mixedLatin: latin, digitFace: distanceDigitFace(item, place, distanceFont),
+        width: (item.japaneseWidthScale ?? 100) / 100 }));
     const ink = lines.filter(Boolean);
     const raw = combine(ink.map(part => part.box)) ?? { x1: x - 50, x2: x + 50, y1: y - 50, y2: y + 50 };
     const width = (item.widthScale ?? 100) / 100;
@@ -554,18 +578,20 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont) 
       textTransform: width === 1 ? null : `translate(${x} 0) scale(${width} 1) translate(${-x} 0)` };
   }
   const placeLine = line(japanese, place, x, y, guidanceTextHeight * scale, "国",
-    { mixedLatin: latin, placeName: true, spacing: item.spacing, width: (item.japaneseWidthScale ?? 100) / 100,
+    { mixedLatin: latin, digitFace: distanceDigitFace(item, place, distanceFont), placeName: true,
+      spacing: item.spacing, width: (item.japaneseWidthScale ?? 100) / 100,
       fromTop: Boolean(item.landmarkWidth), maxWidth: item.landmarkWidth ?? Infinity });
   const gap = (item.lineGap ?? defaultLineGap) * scale;
   const romanWidth = (item.romanWidthScale ?? 100) / 100;
   const romanHeight = guidanceTextHeight / 2;
+  const digitFace = distanceDigitFace(item, roman, distanceFont, kind === "distance" && item.distanceDigits !== false);
   const romanLine = kind === "distance" ? line(latin, roman, x, y, 155 * scale, "0", {
-    digitFace: item.distanceDigits === false || meterDistance.test(plainText(roman)) ? null : distanceFont,
+    digitFace,
   })
     : placeLine ? line(latin, roman, x, placeLine.box.y2 + gap, romanHeight * scale, "H", {
-      fromTop: true, width: romanWidth, maxWidth: item.romanWidthScale == null ? placeLine.box.x2 - placeLine.box.x1 : Infinity,
+      digitFace, fromTop: true, width: romanWidth, maxWidth: item.romanWidthScale == null ? placeLine.box.x2 - placeLine.box.x1 : Infinity,
     })
-      : line(latin, roman, x, y + (defaultLineGap + romanHeight) * scale, romanHeight * scale, "H", { width: romanWidth });
+      : line(latin, roman, x, y + (defaultLineGap + romanHeight) * scale, romanHeight * scale, "H", { digitFace, width: romanWidth });
   const lines = [placeLine, romanLine].filter(Boolean);
   const rawBounds = combine(lines.map(item => item.box)) ?? { x1: x - 85, y1: y - 80, x2: x + 85, y2: y + 80 };
   const widthScale = item.widthScale / 100 || 1;
@@ -625,8 +651,8 @@ function drawnRoadname(source, { x1, x2, y1, y2 }, tips, flatMargin) {
   return { paths, rim };
 }
 
-export function geometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont) {
-  const geometry = baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont);
+export function geometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont, lookupLatinFont) {
+  const geometry = baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont, lookupLatinFont);
   const { x, y, dx, dy, figureScale: scale = 1 } = item;
   if (geometry.expressway) {
     const world = ({ x1, y1, x2, y2 }) => ({ x1: x + (x1 - x) * scale + dx, x2: x + (x2 - x) * scale + dx,

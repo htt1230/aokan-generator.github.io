@@ -9,6 +9,7 @@ export const latinFontNames = {
   arial: "Arial Bold",
 };
 export const minFigureScale = 0.05;
+export const hasDistanceDigitStyle = kind => kind === "distance" || kind === "text" || isPlainTextFigure(kind);
 export const sizeLimits = { text: [25, 200], label: [25, 200], textbox: [25, 200], enclosure: [25, 200], specimen: [5, Infinity], route: [50, Infinity], distance: [25, 200], roadname: [25, 200], expressway: [25, 200], noentry: [25, 200], bridge: [25, 200],
   ...Object.fromEntries(Object.keys(pictogramPaths).map(kind => [kind, [10, Infinity]])) };
 
@@ -50,6 +51,9 @@ function readItem(value) {
   const item = { id, kind, x, y, dx: Number.isFinite(value.dx) ? value.dx : 0, dy: Number.isFinite(value.dy) ? value.dy : 0,
     size: normalizeSize(kind, value.size), hidden: value.hidden === true };
   if (has(latinFontNames, value.latinFont)) item.latinFont = value.latinFont;
+  if (hasDistanceDigitStyle(kind) && ["thin", "latin"].includes(value.distanceDigitStyle)) {
+    item.distanceDigitStyle = value.distanceDigitStyle;
+  }
   if (has(drawingTextProfiles, value.drawingTextPreset)) item.drawingTextPreset = value.drawingTextPreset;
   if (Number.isFinite(value.figureScale) && value.figureScale >= minFigureScale && value.figureScale !== 1) item.figureScale = value.figureScale;
   if (kind === "enclosure") return { ...readTextBoxStyle(value, item), boxPaddingX: 0, boxPaddingY: 0, boxFillMode: "transparent" };
@@ -79,6 +83,12 @@ function readItem(value) {
       const part = readTextBoxStyle(saved, {});
       for (const axis of ["x", "y"]) if (Number.isFinite(saved[axis])) part[axis] = saved[axis];
       if (Number.isFinite(saved.size) && saved.size > 0) part.size = saved.size;
+      for (const key of ["widthScale", "heightScale"]) {
+        if (Number.isFinite(saved[key])) part[key] = normalizeTextWidth(saved[key]);
+      }
+      if (Number.isFinite(saved.spacing)) part.spacing = Math.max(-100, Math.min(400, saved.spacing));
+      if (has(latinFontNames, saved.latinFont)) part.latinFont = saved.latinFont;
+      if (saved.hidden === true) part.hidden = true;
       (item.badgeParts ??= {})[key] = part;
     }
   }
@@ -444,6 +454,7 @@ export function restoreEditor(saved) {
     junction: templateJunction(id, saved?.junction),
     frame: has(frames, saved?.frame) ? saved.frame : "line",
     boardBlue: has(boardBlues, saved?.boardBlue) ? saved.boardBlue : defaultBoardBlue,
+    ...(Number.isSafeInteger(saved?.japaneseFont) && saved.japaneseFont > 0 ? { japaneseFont: saved.japaneseFont } : {}),
     latinFont: has(latinFontNames, saved?.latinFont) ? saved.latinFont : "bold",
     selected: saved?.values && has(directions, saved.selected) ? `text-${saved.selected}` : text(saved?.selected),
     layouts,

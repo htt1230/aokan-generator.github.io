@@ -15,7 +15,7 @@ export function downloadFile(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-async function rasterize(file, canvas, width, height) {
+export async function rasterize(file, canvas, width, height) {
   const image = new Image();
   file.setAttribute("width", width);
   file.setAttribute("height", height);
@@ -261,58 +261,30 @@ function buildSteelBack(board, bitmap, plate) {
   return { sheet, highlight };
 }
 
-function setupReflection(get) {
-  const dialog = get("reflection-dialog"), stage = get("reflection-stage"), face = get("reflection-face");
-  const board = get("reflection-board");
-  const light = get("reflection-light"), status = get("reflection-status");
-  const qualityButton = get("reflection-quality"), lightweightButton = get("reflection-lightweight");
-  const frontGloss = get("reflection-front-gloss"), backGloss = get("reflection-back-gloss");
-  let pitch = 0, yaw = 0, drag, context, original, display, response, frame;
-  let generation = 0;
-  let ratio = 1;
-  let backLayers, bitmap, plate;
-  let zoom = 1, lightweight = false;
-  // Phase-shifted channels approximate dispersion along the prism rows.
-  const spectrum = new Float32Array(3 * 256);
-  for (let k = 0; k < spectrum.length; k++) {
-    spectrum[k] = 0.5 + 0.5 * Math.cos((Math.floor(k / 3) / 256 - k % 3 / 3) * 2 * Math.PI);
-  }
+// Phase-shifted channels approximate dispersion along the prism rows.
+const spectrum = new Float32Array(3 * 256);
+for (let k = 0; k < spectrum.length; k++) {
+  spectrum[k] = 0.5 + 0.5 * Math.cos((Math.floor(k / 3) / 256 - k % 3 / 3) * 2 * Math.PI);
+}
 
-  function resizeFace() {
-    const width = Math.min(stage.clientWidth * 0.76, stage.clientHeight * 0.74 * ratio);
-    board.style.width = `${width}px`;
-    board.style.height = `${width / ratio}px`;
-    stage.style.perspective = `${Math.max(1000, width * 1.8, width / ratio * 1.8)}px`;
-    if (bitmap && plate && width > 0) {
-      const depth = buildMetalEdge(board, plate, width);
-      board.style.setProperty("--plate-back-z", `${-depth}px`);
-      backLayers ??= buildSteelBack(board, bitmap, plate);
-      update();
-    }
-  }
-  new ResizeObserver(resizeFace).observe(stage);
+export function createReflectiveFace(canvas, bitmap, w, h, lightweight = false) {
+  canvas.width = w;
+  canvas.height = h;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  context.drawImage(bitmap, 0, 0, w, h);
+  const original = context.getImageData(0, 0, w, h);
+  const display = context.createImageData(w, h);
+  const response = lightweight ? new Float32Array(w * h).fill(1) : filmTexture(w, h);
+  display.data.set(original.data);
 
-  function draw() {
-    frame = undefined;
-    board.style.transform = `scale(${zoom}) rotateX(${pitch}deg) rotateY(${yaw}deg)`;
-    if (backLayers) {
-      const incidence = Math.max(0, -Math.cos(pitch * Math.PI / 180) * Math.cos(yaw * Math.PI / 180));
-      const brightness = 0.62 + (light.checked ? 0.37 : 0.14) * incidence;
-      const gloss = backGloss.valueAsNumber / 100;
-      const intensity = gloss * (light.checked ? 0.72 : 0.23) * (0.45 + incidence * 0.55);
-      const x = 50 + Math.sin(yaw * Math.PI / 180) * 58, y = 48 + pitch * 0.9;
-      backLayers.sheet.style.filter = `brightness(${brightness})`;
-      backLayers.highlight.style.background = `radial-gradient(ellipse at ${x}% ${y}%,
-        rgb(226 239 250 / ${intensity}) 0%, rgb(194 216 231 / ${intensity * 0.35}) 23%, transparent 62%)`;
-    }
-    if (!original || Math.abs(yaw) > 90) return;
+  return function drawSurface(pitch, yaw, light = true, glossStrength = 1) {
+    if (Math.abs(yaw) > 90) return;
     const { width, height } = original;
     const source = original.data, pixels = display.data;
     // Retroreflective film returns the beam toward its source. The return falls off
     // as the sheet turns away, and the white film returns more light than colored ink.
     const angle = Math.hypot(pitch + 3, yaw - 2);
-    const beam = light.checked ? 0.62 * Math.exp(-Math.pow(angle / 46, 1.7)) : 0;
-    const glossStrength = frontGloss.valueAsNumber / 50;
+    const beam = light ? 0.62 * Math.exp(-Math.pow(angle / 46, 1.7)) : 0;
     const ambient = 0.29 + 0.1 * Math.cos(angle * Math.PI / 180);
     const extent = Math.max(width, height);
     const centerX = width * (0.54 - yaw / 100);
@@ -341,6 +313,49 @@ function setupReflection(get) {
       }
     }
     context.putImageData(display, 0, 0);
+  };
+}
+
+function setupReflection(get) {
+  const dialog = get("reflection-dialog"), stage = get("reflection-stage"), face = get("reflection-face");
+  const board = get("reflection-board");
+  const light = get("reflection-light"), status = get("reflection-status");
+  const qualityButton = get("reflection-quality"), lightweightButton = get("reflection-lightweight");
+  const frontGloss = get("reflection-front-gloss"), backGloss = get("reflection-back-gloss");
+  let pitch = 0, yaw = 0, drag, drawFace, frame;
+  let generation = 0;
+  let ratio = 1;
+  let backLayers, bitmap, plate;
+  let zoom = 1, lightweight = false;
+
+  function resizeFace() {
+    const width = Math.min(stage.clientWidth * 0.76, stage.clientHeight * 0.74 * ratio);
+    board.style.width = `${width}px`;
+    board.style.height = `${width / ratio}px`;
+    stage.style.perspective = `${Math.max(1000, width * 1.8, width / ratio * 1.8)}px`;
+    if (bitmap && plate && width > 0) {
+      const depth = buildMetalEdge(board, plate, width);
+      board.style.setProperty("--plate-back-z", `${-depth}px`);
+      backLayers ??= buildSteelBack(board, bitmap, plate);
+      update();
+    }
+  }
+  new ResizeObserver(resizeFace).observe(stage);
+
+  function draw() {
+    frame = undefined;
+    board.style.transform = `scale(${zoom}) rotateX(${pitch}deg) rotateY(${yaw}deg)`;
+    if (backLayers) {
+      const incidence = Math.max(0, -Math.cos(pitch * Math.PI / 180) * Math.cos(yaw * Math.PI / 180));
+      const brightness = 0.62 + (light.checked ? 0.37 : 0.14) * incidence;
+      const gloss = backGloss.valueAsNumber / 100;
+      const intensity = gloss * (light.checked ? 0.72 : 0.23) * (0.45 + incidence * 0.55);
+      const x = 50 + Math.sin(yaw * Math.PI / 180) * 58, y = 48 + pitch * 0.9;
+      backLayers.sheet.style.filter = `brightness(${brightness})`;
+      backLayers.highlight.style.background = `radial-gradient(ellipse at ${x}% ${y}%,
+        rgb(226 239 250 / ${intensity}) 0%, rgb(194 216 231 / ${intensity * 0.35}) 23%, transparent 62%)`;
+    }
+    drawFace?.(pitch, yaw, light.checked, frontGloss.valueAsNumber / 50);
   }
 
   function update() {
@@ -356,14 +371,7 @@ function setupReflection(get) {
   function prepareFace() {
     const scale = lightweight ? 0.4 : 1;
     const w = Math.max(1, Math.round(bitmap.width * scale)), h = Math.max(1, Math.round(bitmap.height * scale));
-    face.width = w;
-    face.height = h;
-    context = face.getContext("2d", { willReadFrequently: true });
-    context.drawImage(bitmap, 0, 0, w, h);
-    original = context.getImageData(0, 0, w, h);
-    display = context.createImageData(w, h);
-    response = lightweight ? new Float32Array(w * h).fill(1) : filmTexture(w, h);
-    display.data.set(original.data);
+    drawFace = createReflectiveFace(face, bitmap, w, h, lightweight);
     update();
   }
 
@@ -384,7 +392,7 @@ function setupReflection(get) {
     const scale = 1200 / Math.max(width, height);
     ratio = width / height;
     zoom = 1;
-    original = null;
+    drawFace = null;
     board.hidden = true;
     status.textContent = "プレビューを準備しています。";
     dialog.showModal();
@@ -412,7 +420,7 @@ function setupReflection(get) {
   dialog.addEventListener("close", () => {
     generation++;
     drag = undefined;
-    original = display = response = null;
+    drawFace = null;
     backLayers = bitmap = plate = null;
     board.replaceChildren(face);
   });
