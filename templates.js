@@ -339,10 +339,10 @@ function drawingPlace(id, place, roman, x, y, size = 100, lineGap = 60) {
 }
 
 const drawingLabel = (id, place, x, y, height) => signLabel(id, place, x, y, height / 1.5);
-const plaque = (y, roadnameDrawing) => ({
+const plaque = y => ({
   id: "street-name", kind: "roadname", place: "明治通り",
   x: 1500, y: Math.round(y + 62.5 * 300 / 195), size: 300 / 195 * 100, roadLength: 1200 * 195 / 300,
-  roadnameDrawing,
+  roadnameDrawing: "advance-roadname",
 });
 
 const drawingLabels = {
@@ -374,7 +374,7 @@ const drawingLabels = {
     drawingPlace("left", "苫小牧", "Tomakomai", 655, 1315),
     drawingPlace("right", "北広島", "Kitahiroshima", 2345, 1315),
     drawingLabel("route-straight", "36", 1500, 1320, 250),
-    plaque(1852, "advance-roadname"), drawingLabel("distance", "300m", 1500, 2380, 210),
+    plaque(1852), drawingLabel("distance", "300m", 1500, 2380, 210),
   ],
   "junction-roadname": [
     drawingPlace("first", "岩見沢", "Iwamizawa", 865, 405),
@@ -382,7 +382,7 @@ const drawingLabels = {
     drawingPlace("left", "苫小牧", "Tomakomai", 655, 1285),
     drawingPlace("right", "北広島", "Kitahiroshima", 2345, 1285),
     drawingLabel("route-straight", "36", 1500, 1320, 250),
-    { ...plaque(1826, "junction-roadname"), y: 1916,
+    { ...plaque(1826), y: 1916,
       size: dimensionedRoadnames["junction-roadname"].height / 195 * 100,
       roadLength: dimensionedRoadnames["junction-roadname"].width * 195 / dimensionedRoadnames["junction-roadname"].height },
   ],
@@ -593,7 +593,7 @@ for (const [rows, width, height] of [
   const rowNames = rows === 2
     ? width === 2200 ? [["銀座", "Ginza", "30km"], ["新宿", "Shinjuku", "50km"]]
       : [["日本橋", "Nihonbashi", "30km"], ["日比谷", "Hibiya", "50km"]]
-    : [["日本橋", "Nihonbashi", "30km"], ["銀座", "Ginza", "12km"], ["日比谷", "Hibiya", "50km"]];
+    : b31Names(width);
   const b28 = rows === 2 && width === 2800;
   const b31 = rows === 3 && width === 2200;
   const draft = b31 ? "106-a-b31-layout" : rows === 2 && width === 2200 ? "106-a-layout" : b28 ? "106-a-b28-layout" : null;
@@ -620,6 +620,71 @@ for (const [rows, width, height] of [
   }
   Object.assign(templates[id], { distanceLayout: { rows, width }, archived: id !== "drawing-106-a-2r-2200",
     layoutReference: draft, ...(b28 ? { innerFrame: standardContours["route-confirmation"].innerFrame } : {}) });
+}
+function b31Names(width) {
+  return width === 2200
+    ? [["銀座", "Ginza", "30km"], ["新宿", "Shinjuku", "12km"], ["上野", "Ueno", "50km"]]
+    : [["日本橋", "Nihonbashi", "30km"], ["銀座", "Ginza", "12km"], ["日比谷", "Hibiya", "50km"]];
+}
+
+// 16-101 through 16-112. Two sheets use B-27 and two use B-36.
+// Each row lists the occupied Japanese and distance digit cells separately.
+const distanceDrawings = [
+  [104, "B-22", 2200, 1400, 700, 390, 357, [2, 2], [2, 2]],
+  [105, "B-24", 2400, 1400, 735, 390, 380, [2, 2], [3, 2]],
+  [106, "B-25", 2500, 1400, 670, 360, 343, [3, 2], [2, 2]],
+  [107, "B-27", 2700, 1400, 695, 360, 350, [3, 2], [3, 3]],
+  [108, "B-27", 2700, 1400, 785, 360, 357, [3, 3], [2, 2], 1],
+  [109, "B-28", 2800, 1400, 730, 360, 337, [3, 3], [3, 3], 1],
+  [110, "B-31", 2200, 2000, 700, 390, 357, [2, 2, 2], [2, 2, 2]],
+  [111, "B-33", 2400, 2000, 735, 390, 360, [2, 2, 2], [3, 3, 3]],
+  [112, "B-34", 2500, 2000, 670, 360, 343, [3, 2, 3], [2, 2, 2]],
+  [113, "B-36", 2700, 2000, 695, 360, 350, [3, 2, 3], [3, 3, 3]],
+  [114, "B-36", 2700, 2000, 785, 360, 357, [3, 3, 3], [2, 2, 2], 2],
+  [115, "B-37", 2800, 2000, 730, 360, 337, [3, 3, 3], [3, 3, 3], 2],
+];
+for (const [page, model, width, height, left, pitch, routeX, counts, digits, framed] of distanceDrawings) {
+  const rows = counts.length;
+  const prefix = `drawing-106-a-${rows}r-${width}`;
+  const id = page === 108 || page === 114 ? `${prefix}-framed` : prefix;
+  if ([104, 109, 110].includes(page)) {
+    templates[id].distanceLayout.model = model;
+    continue;
+  }
+  const topByRow = rows === 2 ? (framed ? [105, 760] : [115, 775])
+    : framed ? [90, 710, 1360] : [105, 745, 1385];
+  const samples = {
+    2: [["銀座", "Ginza"], ["新宿", "Shinjuku"], ["上野", "Ueno"]],
+    3: [["日本橋", "Nihonbashi"], ["日比谷", "Hibiya"], ["千駄木", "Sendagi"]],
+  };
+  const items = [{ id: "route-national", kind: "route", route: "national", number: "12", x: routeX,
+    y: height / 2 + (rows === 2 ? 70 : -43), size: 100, autoSize: true, figureScale: 500 / nationalVisibleHeight }];
+  const textLayouts = {};
+  counts.forEach((count, index) => {
+    const top = topByRow[index], span = 300 + (count - 1) * pitch;
+    const [place, roman] = samples[count][index];
+    const name = rows === 2 ? ["north", "south"][index] : ["north", "middle", "south"][index];
+    const label = drawingPlace(name, place, roman, left + span / 2, top);
+    const digitCount = digits[index];
+    const unitX = width - 345, digitWidth = digitCount === 3 ? 510 : 345;
+    const distance = { ...drawingLabel(rows === 2 ? `distance-${name}` : `distance-${index + 1}`,
+      digitCount === 3 ? `${125 + index * 25}km` : `${30 + index * 15}km`, width - 105, top + 150, 300),
+      distanceUnitRight: true };
+    items.push(label, distance);
+    textLayouts[label.id] = { ja: [[left, top, 300, 300, count, pitch]],
+      roman: [[left, top + (framed != null ? 350 : 360), span, 150]] };
+    textLayouts[distance.id] = { ja: [[unitX - 30 - digitWidth, top, digitWidth / digitCount, 300, digitCount],
+      [unitX, top + 150, 240, 150]], split: "metric" };
+    if (index === framed) items.push({ id: "destination-frame", kind: "enclosure",
+      x: left + span / 2, y: top + 255, boxWidth: span + 150, boxHeight: 660, boxBorderWidth: 15 });
+  });
+  dimensionedTemplate(id, "106-A", "方面及び距離", width, height, page, items,
+    arrowPart("straight", [[routeX, height - 105], [routeX, topByRow[0]]], 150, 150));
+  Object.assign(templates[id], { distanceLayout: { rows, width, model }, textLayouts, archived: true,
+    layoutReference: `106-a-page-${page}-layout`, lineFrame: { ...frames.line, inset: 22.5, radius: 13, strokeWidth: 15 } });
+}
+for (const template of Object.values(templates)) {
+  if (template.distanceLayout && !template.distanceLayout.model) template.distanceLayout.legacy = true;
 }
 templates["drawing-106-a-b22"] = {
   ...templates["drawing-106-a-2r-2200"], archived: true, hideInStart: true,

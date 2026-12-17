@@ -122,7 +122,8 @@ function drawingTextGeometry(item, profile, japanese, latin, distanceFont, missi
       height * factor * resize, reference, {
         centered: true, rightAligned, mixedLatin: latinOnly ? undefined : latin, digitFace: digits,
         maxWidth: isRoman && manualRomanWidth ? Infinity
-          : Math.min(width * factor * resize * inlineWidth, isRoman ? romanLimit : Infinity),
+          : Math.min(width * factor * resize * inlineWidth * (item.widthScale ?? 100) / 100,
+            isRoman ? romanLimit : Infinity),
         maxHeight: height * factor * resize * inlineHeight,
         width: widthScale,
         placeName: !latinOnly, spacing,
@@ -139,7 +140,7 @@ function drawingTextGeometry(item, profile, japanese, latin, distanceFont, missi
     const step = chars.length > 1 ? (frameWidth - width) / (chars.length - 1) : 0;
     const cellWidth = chars.length > count ? Math.min(width, step) : width;
     chars.forEach((char, i) => {
-      const firstCell = alignRight ? count - chars.length : Math.round((count - chars.length) / 2);
+      const firstCell = alignRight ? count - chars.length : (count - chars.length) / 2;
       const center = chars.length <= count
         ? (firstCell + i) * pitch + width / 2
         : i * step + width / 2;
@@ -154,10 +155,11 @@ function drawingTextGeometry(item, profile, japanese, latin, distanceFont, missi
       const chars = cellText(value), offsets = spacingOffsets(chars);
       const [left, top, width, height] = boxes[0];
       const last = boxes.at(-1)[1];
-      const step = chars.length > 1 ? (last - top) / (chars.length - 1) : 0;
+      const step = Math.min((last - top) / Math.max(1, boxes.length - 1),
+        (last - top) / Math.max(1, chars.length - 1));
       const cellHeight = chars.length > boxes.length ? Math.min(height, step) : height;
       chars.forEach((char, i) => {
-        const cellTop = chars.length <= boxes.length ? boxes[Math.round((boxes.length - chars.length) / 2) + i][1] : top + i * step;
+        const cellTop = (top + last) / 2 + (i - (chars.length - 1) / 2) * step;
         ink([char], left, cellTop + (height - cellHeight) / 2, width, cellHeight, false, false, 0,
           offsets[i] + (i - (chars.length - 1) / 2) * spacing);
       });
@@ -436,6 +438,10 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont) 
   if (isPlainTextFigure(kind)) {
     const values = textRows(kind === "textbox" ? place : place.replace(/\r\n?|\n/g, " "));
     const height = 150 * scale, rowStep = height * 1.4;
+    const availableWidth = kind === "textbox" && item.boxAutoFit === false
+      ? Math.max(1, ((item.boxWidth ?? textBoxDefaults.width)
+        - 2 * ((item.boxPaddingX ?? textBoxDefaults.paddingX) + (item.boxBorderWidth ?? textBoxDefaults.borderWidth))) * scale)
+      : Infinity;
     const unsupported = new Set();
     const lines = [], boxes = [];
     values.forEach((row, index) => {
@@ -460,13 +466,14 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont) 
       }
       const ink = line(latinOnly ? latin : japanese, value, x, center, height, latinOnly ? "H" : "国",
         { mixedLatin: latinOnly ? undefined : latin, digitFace: item.distanceDigits && !meterDistance.test(text) ? distanceFont : null,
-          centered: true, width: (item.widthScale ?? 100) / 100, placeName: item.spacing != null, spacing: item.spacing ?? null });
+          centered: true, width: (item.widthScale ?? 100) / 100, maxWidth: availableWidth,
+          placeName: item.spacing != null, spacing: item.spacing ?? null });
       if (ink) { lines.push(ink); boxes.push(ink.box); }
       else if (values.length > 1) boxes.push({ x1: x, x2: x, y1: center - height / 2, y2: center + height / 2 });
       missing(value, char => latinOnly || alphanumeric.test(char) ? latin : japanese).forEach(char => unsupported.add(char));
     });
     const inkBounds = combine(boxes);
-    const textBox = kind === "textbox" ? textBoxGeometry(item, inkBounds, scale) : null;
+    const textBox = kind === "textbox" ? textBoxGeometry(item, item.boxAutoFit === false ? null : inkBounds, scale) : null;
     const bounds = textBox ? textBoxBounds(textBox)
       : inkBounds ?? { x1: x - 85 * scale, y1: y - 75 * scale, x2: x + 85 * scale, y2: y + 75 * scale };
     const visible = Boolean(lines.length || (textBox && (item.boxFillMode !== "transparent" || textBox.border || textBox.outer)));
@@ -481,7 +488,7 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont) 
   if (kind === "roadname") {
     const tips = item.roadTips ?? "both";
     const exact = dimensionedRoadnames[item.roadnameDrawing];
-    if (exact) {
+    if (exact && /^119-[abc]$/.test(item.roadnameDrawing)) {
       const vertical = item.roadnameDrawing === "119-c";
       const width = (item.roadLength ?? (vertical ? exact.height : exact.width) / (exact.height / 195)) * scale;
       const height = 195 * scale;
@@ -529,8 +536,7 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont) 
     const defaultHalfWidth = Math.max(310 * scale, nameWidth / 2 + 105 * scale);
     const halfWidth = Math.max(minimumWidth, item.roadLength ? item.roadLength * scale / 2 : defaultHalfWidth);
     const bounds = { x1: x - halfWidth, y1: y - 160 * scale, x2: x + halfWidth, y2: y + 35 * scale };
-    const source = drawingRoadnames[item.roadnameDrawing];
-    const drawing = source && drawnRoadname(source, bounds, tips, panel.flatInset - panel.rim);
+    const drawing = drawnRoadname(drawingRoadnames["advance-roadname"], bounds, tips, panel.flatInset - panel.rim);
     return { lines: name ? [name] : [], bounds, box: moved(bounds, dx, dy), unsupported, visible: true,
       badge: { kind, x, y, scale, bounds, minimumWidth, tips, panel, drawing } };
   }
@@ -617,20 +623,6 @@ function drawnRoadname(source, { x1, x2, y1, y2 }, tips, flatMargin) {
     return contourPath(commands.slice(0, 7), transform) + ` L${x} ${flatTop} L${x} ${flatBottom} Z`;
   });
   return { paths, rim };
-}
-
-function insetOutline(points, distance) {
-  const normals = points.map(([x, y], index) => {
-    const next = points[(index + 1) % points.length];
-    const dx = next[0] - x, dy = next[1] - y;
-    const length = Math.hypot(dx, dy);
-    return [-dy / length, dx / length];
-  });
-  return points.map(([x, y], index) => {
-    const [ax, ay] = normals.at(index - 1), [bx, by] = normals[index];
-    const offset = distance / (1 + ax * bx + ay * by);
-    return [x + (ax + bx) * offset, y + (ay + by) * offset];
-  });
 }
 
 export function geometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont) {
@@ -1024,12 +1016,6 @@ export function drawSign(template, items, elements, frame = frames.line, idPrefi
         svgNode("path", { d: outside, fill: blue, stroke: white, "stroke-width": 2 * rim, "paint-order": "stroke fill" }),
         svgNode("path", { d: inside, fill: white }),
       );
-    } else if (badge) {
-      const { bounds: b, panel: { rim, inset, shoulder, tipInset, flatInset }, tips } = badge;
-      const outer = roadNameOutline(b, tips, 0, (b.y2 - b.y1) * 0.285, 0);
-      const polygon = (fill, points) => svgNode("polygon", { fill, points: points.map(point => point.join(",")).join(" ") });
-      group.append(polygon(white, outer), polygon(blue, insetOutline(outer, rim)),
-        polygon(white, roadNameOutline(b, tips, inset, shoulder, tipInset, flatInset)));
     }
     const textColor = textBox ? item.boxTextColor ?? white : badge?.kind === "roadname" || template.roadnameBase ? blue : white;
     const paths = lines.map(({ path, transform, fill }) => svgNode("path", { d: path, fill: fill ?? textColor, ...(transform ? { transform } : {}),

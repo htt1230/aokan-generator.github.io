@@ -1,3 +1,5 @@
+import { sampleContour } from "./standard-contours.js";
+
 function encodeSvg(file) {
   return new Blob([new XMLSerializer().serializeToString(file)], { type: "image/svg+xml;charset=utf-8" });
 }
@@ -86,7 +88,9 @@ export function setupSignOutput(get, createSvg, getSize, fileName) {
       if (version === request) submit.disabled = false;
     }
   });
-  setupReflection(get, createSvg, getSize);
+  const openReflection = setupReflection(get);
+  get("open-reflection").addEventListener("click", () => openReflection(getSize(), createSvg));
+  return openReflection;
 }
 
 // Keep the prism seams and film grain fixed to the sheet while the light moves.
@@ -106,42 +110,50 @@ function filmTexture(width, height) {
   return texture;
 }
 
-function buildMetalEdge(board, bitmap) {
-  // A single alpha mask also follows the pointed ends and curved edges of shaped plates.
-  board.style.setProperty("--silhouette", `url("${bitmap.toDataURL()}")`);
-  const rim = document.createElement("canvas");
-  const { width, height } = bitmap;
-  rim.width = width;
-  rim.height = height;
-  const mask = rim.getContext("2d");
-  mask.drawImage(bitmap, 0, 0);
-  mask.globalCompositeOperation = "destination-out";
-  const inset = Math.min(5, Math.min(width, height) / 8);
-  mask.drawImage(bitmap, inset, inset, width - 2 * inset, height - 2 * inset);
-  board.style.setProperty("--edge-mask", `url("${rim.toDataURL()}")`);
-  const depth = Math.max(6, Math.min(14, Math.max(board.clientWidth, board.clientHeight) * 0.026));
-  const layers = [];
-  for (let i = 16; i > 0; i--) {
-    const slice = document.createElement("div");
-    slice.className = "metal-layer";
-    slice.style.transform = `translateZ(${-depth * i / 16}px)`;
-    const tone = i <= 2 ? 78 - i * 4 : i >= 14 ? 55 + (i - 14) * 6 : 46 + 7 * Math.cos(i * 0.6);
-    slice.style.background = `repeating-linear-gradient(17deg, #edf4ff21 0 1px, #151e2a25 1px 2px, transparent 2px 5px),
-      linear-gradient(var(--edge-light-angle, 135deg), hsl(212 12% ${tone + 11}%), hsl(215 10% ${tone - 12}%) 60%, hsl(210 10% ${tone + 5}%))`;
-    layers.push(slice);
-  }
-  board.prepend(...layers);
+function plateOutline({ width, height, plateArtwork, roadnameBase, capsuleModule }) {
+  const contour = plateArtwork?.[0] ?? roadnameBase?.[0];
+  if (contour) return sampleContour(contour);
+  if (!capsuleModule) return [[0, 0], [width, 0], [width, height], [0, height]];
+  const r = height / 2;
+  return [width - r, r].flatMap((cx, half) => Array.from({ length: 49 }, (_, i) => {
+    const angle = (half - 0.5 + i / 48) * Math.PI;
+    return [cx + r * Math.cos(angle), r + r * Math.sin(angle)];
+  }));
+}
+
+function buildMetalEdge(board, template, displayWidth) {
+  const scale = displayWidth / template.width;
+  const depth = Math.max(3, Math.min(12, Math.max(template.width, template.height) * scale * 0.013));
+  const outline = plateOutline(template).map(point => point.map(value => value * scale));
+  const walls = document.createElement("div");
+  walls.className = "metal-walls";
+  outline.forEach(([x, y], i) => {
+    const [nextX, nextY] = outline[(i + 1) % outline.length];
+    const length = Math.hypot(nextX - x, nextY - y);
+    if (length < 0.001) return;
+    const angle = Math.atan2(nextY - y, nextX - x);
+    const wall = document.createElement("span");
+    // A perpendicular face joins each contour edge at z=0 to the same edge at z=-depth.
+    Object.assign(wall.style, {
+      width: `${length + 0.25}px`, height: `${depth}px`, left: `${x}px`, top: `${y}px`,
+      transform: `rotateZ(${angle}rad) rotateX(-90deg)`,
+      backgroundColor: `hsl(210 10% ${43 + 9 * Math.cos(angle - 0.7)}%)`,
+    });
+    walls.append(wall);
+  });
+  board.querySelector(".metal-walls")?.remove();
+  board.prepend(walls);
   return depth;
 }
 
-function galvanizedSheet(ctx, width, height) {
+function galvanizedSheet(width, height) {
   // Jittered crystal nuclei give each zinc spangle its own diffuse brightness.
   let seed = 425;
   function random() {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 4294967296;
   }
-  const cell = 24;
+  const cell = Math.max(12, Math.max(width, height) / 52);
   const columns = Math.ceil(width / cell) + 2;
   const rows = Math.ceil(height / cell) + 2;
   const crystals = Array.from({ length: columns * rows }, (_, index) => ({
@@ -149,45 +161,49 @@ function galvanizedSheet(ctx, width, height) {
     y: (Math.floor(index / columns) - 1 + random()) * cell,
     tone: (random() - 0.5) * 31,
   }));
-  const sheet = ctx.createImageData(width, height);
-  for (let y = 0, i = 0; y < height; y++) {
-    const row = Math.floor(y / cell) * columns;
-    for (let x = 0; x < width; x++, i += 4) {
-      const start = row + Math.floor(x / cell);
-      const px = x + 1.6 * Math.sin(y / 5) + random();
-      const py = y + 1.2 * Math.sin(x / 4) + random();
-      let nearest = Infinity, tone = 0;
-      for (let j = start; j <= start + 2 * columns; j += columns) {
-        for (let k = j; k < j + 3; k++) {
-          const crystal = crystals[k];
-          const distance = (px - crystal.x) ** 2 + (py - crystal.y) ** 2;
-          if (distance < nearest) {
-            nearest = distance;
-            tone = crystal.tone;
-          }
-        }
+  const namespace = "http://www.w3.org/2000/svg";
+  const sheet = document.createElementNS(namespace, "svg");
+  sheet.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  sheet.setAttribute("preserveAspectRatio", "none");
+  crystals.forEach(({ x, y, tone }, index) => {
+    let polygon = [[0, 0], [width, 0], [width, height], [0, height]];
+    const row = Math.floor(index / columns), col = index % columns;
+    for (let r = Math.max(0, row - 2); r < Math.min(rows, row + 3); r++) {
+      for (let c = Math.max(0, col - 2); c < Math.min(columns, col + 3); c++) {
+        const neighbor = crystals[r * columns + c];
+        if (r * columns + c === index) continue;
+        const dx = neighbor.x - x, dy = neighbor.y - y;
+        const value = ([px, py]) => (px - x - dx / 2) * dx + (py - y - dy / 2) * dy;
+        polygon = polygon.flatMap((point, i) => {
+          const next = polygon[(i + 1) % polygon.length];
+          const a = value(point), b = value(next);
+          const result = a <= 0 ? [point] : [];
+          if ((a <= 0) !== (b <= 0)) result.push(point.map((v, axis) => v + (next[axis] - v) * a / (a - b)));
+          return result;
+        });
       }
-      const value = 145 + tone + (random() - 0.5) * 33 - 27 * y / height;
-      sheet.data[i] = value;
-      sheet.data[i + 1] = value + 8;
-      sheet.data[i + 2] = value + 15;
-      sheet.data[i + 3] = 255;
     }
-  }
-  ctx.putImageData(sheet, 0, 0);
+    if (polygon.length < 3) return;
+    const tile = document.createElementNS(namespace, "polygon");
+    const value = Math.round(154 + tone - 20 * y / height);
+    tile.setAttribute("fill", `rgb(${value} ${value + 8} ${value + 15})`);
+    tile.setAttribute("points", polygon.map(point => point.map(v => v.toFixed(3)).join(",")).join(" "));
+    sheet.append(tile);
+  });
+  return sheet;
 }
 
-function buildSteelBack(board, bitmap, depth) {
+function buildSteelBack(board, bitmap, plate) {
   const { width, height } = bitmap;
-  const sheet = document.createElement("canvas");
-  sheet.width = width;
-  sheet.height = height;
-  sheet.className = "steel-back";
-  sheet.style.transform = `translateZ(${-depth - 0.3}px)`;
-  galvanizedSheet(sheet.getContext("2d"), width, height);
+  const clip = plateOutline(plate).map(([x, y]) => `${100 * x / plate.width}% ${100 * y / plate.height}%`).join(",");
+  const sheet = galvanizedSheet(width, height);
+  sheet.setAttribute("class", "steel-back");
+  sheet.style.clipPath = `polygon(${clip})`;
+  sheet.style.transform = "translateZ(var(--plate-back-z))";
   const highlight = document.createElement("div");
   highlight.className = "steel-highlight";
-  highlight.style.transform = `translateZ(${-depth - 0.6}px)`;
+  highlight.style.clipPath = sheet.style.clipPath;
+  highlight.style.transform = "translateZ(calc(var(--plate-back-z) - 0.6px))";
   board.append(sheet, highlight);
 
   const pixels = bitmap.getContext("2d").getImageData(0, 0, width, height).data;
@@ -203,7 +219,7 @@ function buildSteelBack(board, bitmap, depth) {
     Object.assign(element.style, {
       left: `${100 * x / width}%`, top: `${100 * y / height}%`,
       width: `${100 * w / width}%`, height: `${100 * h / height}%`,
-      transform: `translateZ(${-depth - z}px)`,
+      transform: `translateZ(calc(var(--plate-back-z) - ${z}px))`,
     });
     board.append(element);
     return element;
@@ -245,7 +261,7 @@ function buildSteelBack(board, bitmap, depth) {
   return { sheet, highlight };
 }
 
-function setupReflection(get, createSvg, getSize) {
+function setupReflection(get) {
   const dialog = get("reflection-dialog"), stage = get("reflection-stage"), face = get("reflection-face");
   const board = get("reflection-board");
   const light = get("reflection-light"), status = get("reflection-status");
@@ -254,7 +270,7 @@ function setupReflection(get, createSvg, getSize) {
   let pitch = 0, yaw = 0, drag, context, original, display, response, frame;
   let generation = 0;
   let ratio = 1;
-  let backLayers, bitmap, depth;
+  let backLayers, bitmap, plate;
   let zoom = 1, lightweight = false;
   // Phase-shifted channels approximate dispersion along the prism rows.
   const spectrum = new Float32Array(3 * 256);
@@ -267,19 +283,20 @@ function setupReflection(get, createSvg, getSize) {
     board.style.width = `${width}px`;
     board.style.height = `${width / ratio}px`;
     stage.style.perspective = `${Math.max(1000, width * 1.8, width / ratio * 1.8)}px`;
+    if (bitmap && plate && width > 0) {
+      const depth = buildMetalEdge(board, plate, width);
+      board.style.setProperty("--plate-back-z", `${-depth}px`);
+      backLayers ??= buildSteelBack(board, bitmap, plate);
+      update();
+    }
   }
   new ResizeObserver(resizeFace).observe(stage);
 
   function draw() {
     frame = undefined;
     board.style.transform = `scale(${zoom}) rotateX(${pitch}deg) rotateY(${yaw}deg)`;
-    board.style.setProperty("--edge-light-angle", `${135 - yaw / 3 + pitch / 2}deg`);
-    if (!original) return;
-    const reversed = Math.abs(yaw) > 90;
-    board.classList.toggle("is-reversed", reversed);
-    if (reversed) {
-      backLayers ??= buildSteelBack(board, bitmap, depth);
-      const incidence = Math.cos(pitch * Math.PI / 180) * -Math.cos(yaw * Math.PI / 180);
+    if (backLayers) {
+      const incidence = Math.max(0, -Math.cos(pitch * Math.PI / 180) * Math.cos(yaw * Math.PI / 180));
       const brightness = 0.62 + (light.checked ? 0.37 : 0.14) * incidence;
       const gloss = backGloss.valueAsNumber / 100;
       const intensity = gloss * (light.checked ? 0.72 : 0.23) * (0.45 + incidence * 0.55);
@@ -287,8 +304,8 @@ function setupReflection(get, createSvg, getSize) {
       backLayers.sheet.style.filter = `brightness(${brightness})`;
       backLayers.highlight.style.background = `radial-gradient(ellipse at ${x}% ${y}%,
         rgb(226 239 250 / ${intensity}) 0%, rgb(194 216 231 / ${intensity * 0.35}) 23%, transparent 62%)`;
-      return;
     }
+    if (!original || Math.abs(yaw) > 90) return;
     const { width, height } = original;
     const source = original.data, pixels = display.data;
     // Retroreflective film returns the beam toward its source. The return falls off
@@ -360,9 +377,10 @@ function setupReflection(get, createSvg, getSize) {
     });
   }
 
-  get("open-reflection").addEventListener("click", async () => {
+  async function openReflection(template, createSvg) {
+    if (dialog.open) return;
     const version = ++generation;
-    const { width, height } = getSize();
+    const { width, height } = template;
     const scale = 1200 / Math.max(width, height);
     ratio = width / height;
     zoom = 1;
@@ -376,27 +394,27 @@ function setupReflection(get, createSvg, getSize) {
     try {
       const surface = document.createElement("canvas");
       const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
-      await rasterize(createSvg(), surface, w, h);
+      const artwork = await createSvg();
+      if (version !== generation || !dialog.open) return;
+      await rasterize(artwork, surface, w, h);
       if (version !== generation || !dialog.open) return;
       bitmap = surface;
       prepareFace();
+      plate = template;
+      resizeFace();
       board.hidden = false;
-      depth = buildMetalEdge(board, bitmap);
       status.textContent = "";
       update();
     } catch {
       if (version === generation) status.textContent = "プレビューを表示できませんでした。";
     }
-  });
+  }
   dialog.addEventListener("close", () => {
     generation++;
     drag = undefined;
     original = display = response = null;
-    backLayers = bitmap = null;
-    board.classList.remove("is-reversed");
+    backLayers = bitmap = plate = null;
     board.replaceChildren(face);
-    board.style.removeProperty("--silhouette");
-    board.style.removeProperty("--edge-mask");
   });
   light.addEventListener("change", update);
   frontGloss.addEventListener("input", update);
@@ -434,4 +452,5 @@ function setupReflection(get, createSvg, getSize) {
     event.preventDefault();
     tilt(pitch + step[0], yaw + step[1]);
   });
+  return openReflection;
 }

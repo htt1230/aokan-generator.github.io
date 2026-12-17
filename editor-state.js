@@ -1,6 +1,5 @@
 import { boardBlues, bridgeDefaults, defaultBoardBlue, directions, drawingTextProfiles, expresswayPanel, frames, guidanceTextPresets, isPlainTextFigure, junctions, specialRoadLabels, templates, pictogramPaths } from "./templates.js";
 import { shields } from "./route-art.js";
-import { drawingRoadnames } from "./standard-contours.js";
 import { routes as dimensionedRoutes, roadnames as dimensionedRoadnames } from "./dimensioned-sign-art.js";
 
 export const storageKey = "aokan-generator:v1";
@@ -29,6 +28,7 @@ export function normalizeSize(kind, value) {
 export const normalizeTextWidth = value => Number.isFinite(value) ? Math.max(25, Math.min(200, Math.round(value))) : 100;
 
 function readTextBoxStyle(value, item) {
+  if (value.boxAutoFit === false) item.boxAutoFit = false;
   for (const key of ["boxWidth", "boxHeight"]) {
     if (Number.isFinite(value[key]) && value[key] > 0) item[key] = value[key];
   }
@@ -98,7 +98,8 @@ function readItem(value) {
     }
   }
   if (kind === "roadname") {
-    if (has(drawingRoadnames, value.roadnameDrawing) || has(dimensionedRoadnames, value.roadnameDrawing)) item.roadnameDrawing = value.roadnameDrawing;
+    item.roadnameDrawing = /^119-[abc]$/.test(value.roadnameDrawing ?? "") && has(dimensionedRoadnames, value.roadnameDrawing)
+      ? value.roadnameDrawing : "advance-roadname";
     if (value.roadTips === "left" || value.roadTips === "right") item.roadTips = value.roadTips;
     if (Number.isFinite(value.roadLength) && value.roadLength > 0) item.roadLength = value.roadLength;
     if (Number.isFinite(value.roadFlatMargin) && value.roadFlatMargin >= 0) item.roadFlatMargin = value.roadFlatMargin;

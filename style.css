@@ -1,6 +1,14 @@
+@font-face {
+  font-family: "Aokan BIZ UD";
+  src: url("./assets/BIZUDGothic-Bold.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+}
 :root {
+  --interface-font: "Helvetica Neue", Helvetica, Arial, "Aokan BIZ UD", "BIZ UD Gothic", sans-serif;
   color-scheme: light;
-  font-family: system-ui, "Yu Gothic UI", "Meiryo", sans-serif;
+  font-family: var(--interface-font);
   font-synthesis: none;
   color: #152842;
   background: #f2f5fa;
@@ -32,8 +40,6 @@ button:focus-visible, summary:focus-visible, a:focus-visible, svg:focus-visible 
   border-radius: 8px; background: #164b9b; color: white;
   font-size: 30px; box-shadow: inset 0 0 0 4px #164b9b, inset 0 0 0 5px #e4efff;
 }
-
-.moji{font-family: "LiberationSans-Bold.ttf";}
 
 h1, h2, h3, p { margin: 0; }
 h1 { font-size: clamp(1.12rem, 2.1vw, 1.6rem); letter-spacing: .025em; }
@@ -102,11 +108,8 @@ h1 { font-size: clamp(1.12rem, 2.1vw, 1.6rem); letter-spacing: .025em; }
 .reflection-gloss { display: flex; align-items: center; gap: 6px; }
 .reflection-gloss input { width: clamp(65px, 8vw, 120px); min-height: 24px; padding: 0; accent-color: #a2b8df; }
 #reflection-face { backface-visibility: hidden; }
-.reflection-board .metal-layer { mask: var(--edge-mask) center / 100% 100% no-repeat; }
-.reflection-board .steel-back { mask: var(--silhouette) center / 100% 100% no-repeat; }
-.reflection-board :is(.steel-back, .steel-highlight, .steel-channel, .steel-bolt) { visibility: hidden; }
-.reflection-board.is-reversed :is(.steel-back, .steel-highlight, .steel-channel, .steel-bolt) { visibility: visible; }
-.reflection-board .steel-highlight { mask: var(--silhouette) center / 100% 100% no-repeat; }
+.reflection-board .metal-walls { transform-style: preserve-3d; }
+.metal-walls > span { position: absolute; transform-origin: 0 0; }
 .reflection-board :is(.steel-channel, .steel-bolt) { right: auto; bottom: auto; }
 .steel-channel { transform-style: preserve-3d; }
 .steel-channel > span { position: absolute; background: linear-gradient(110deg, #87949d, #59656e 58%, #9da8af); }
@@ -118,7 +121,6 @@ h1 { font-size: clamp(1.12rem, 2.1vw, 1.6rem); letter-spacing: .025em; }
 .steel-channel .left { left: 0; transform-origin: left; transform: rotateY(90deg); }
 .steel-channel .right { right: 0; transform-origin: right; transform: rotateY(-90deg); }
 .steel-bolt { clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%); background: radial-gradient(circle at 29% 28%, #e3e8ed, #8898a7 42%, #44525d 94%); }
-.reflection-board .metal-layer:first-child { filter: drop-shadow(0 16px 16px #0009); }
 label { display: grid; gap: 6px; min-width: 0; font-size: .875rem; font-weight: 650; }
 input, select, textarea {
   width: 100%; min-width: 0; min-height: 44px; border: 1px solid #ccd8e9;
@@ -217,7 +219,7 @@ h3 { font-size: 1rem; }
 
 /* The work area groups creation tools, the canvas and the selected item's properties. */
 :root {
-  font-family: "Inter", "Segoe UI", "Yu Gothic UI", "Hiragino Kaku Gothic ProN", sans-serif;
+  font-family: var(--interface-font);
   color: #24253a;
   background: #f3f4f9;
   --blue: #5547d4;
@@ -252,6 +254,7 @@ h3 { font-size: 1rem; }
 .placement-guide.snapped { stroke: #ffe07a; }
 .placement-vertex { stroke: #8ee8ff; stroke-width: 2; vector-effect: non-scaling-stroke; pointer-events: all; }
 .workspace.drawing-draft .tool-grid > :not(#draw-road),
+.workspace.drawing-draft .tool-categories,
 .workspace.drawing-draft .tools-panel > .tool-operations,
 .workspace.drawing-draft .tools-panel > .sources { display: none; }
 .workspace.drawing-draft .editor-pages > :not(.layer-section) { display: none; }
@@ -343,6 +346,16 @@ input:focus, select:focus { outline-color: #8176e9; }
 .layer-select { border-color: transparent; background: #f7f7fa; }
 .layer-visibility { border-color: transparent; background: transparent; }
 #selection-hint { line-height: 1.5; }
+
+.tool-categories { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; margin-bottom: 12px; }
+.tool-categories .secondary { min-height: 32px; padding: 4px; background: #fff; }
+.tool-categories [aria-pressed="true"] { border-color: #8d80dc; background: #efeaff; color: #45309d; }
+.tools-panel { background: #faf9fe; }
+.tool-button { background: #fff; border-color: #ebe7f4; }
+.preview-panel .viewport { background: #e9eaf1; }
+.preview-panel > .panel-heading { background: #fff; }
+.start-card:hover { border-color: #a89ade; }
+#text-box-auto-fit { min-height: 0; margin: 0 5px 0 0; vertical-align: middle; accent-color: #6254d4; }
 
 @media (min-width: 901px) {
   body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; overflow: hidden; }

@@ -3,14 +3,18 @@ import { arrowAnchors, arrowEnds, arrowSnapGuides, boxAnchors, snapArrow } from 
 import { latinFontNames, layoutKey, minFigureScale, newItem, normalizeNumber, normalizeSize, normalizeTextWidth, restoreEditor, sizeLimits, starterItems, storageKey, templateFor, templateJunction } from "./editor-state.js";
 import { constrain, drawSign, geometryFor, onBoard, ringPath, roadOverlaps, signLayerOrder, svgNode, usesLatinFont, warningsFor } from "./sign.js";
 import { cellText, plainText } from "./text-markup.js";
-import { arcRoadOutline, arcRoadPart, cornerRoadPart, defaultRoadWidth, joinedRoadParts, maxEndRetraction, recognizeRoadNetwork, roadArrowModes, roadArrowOutline, roadPart, roadWidth, straightRoadJoin } from "./road-drawing.js";
+import { arcRoadOutline, arcRoadPart, cornerRoadPart, defaultRoadWidth, joinedRoadParts, maxEndRetraction, recognizeRoadNetwork, roadArrowModes, roadArrowOutline, roadCenterline, roadPart, roadWidth, straightRoadJoin } from "./road-drawing.js";
 import { setupReferenceImage } from "./reference-image.js";
 import { applyHelveticaSvg } from "./helvetica-font.js";
 import { contourPath, drawContours } from "./standard-contours.js";
 import { setupSignCatalog } from "./sign-catalog.js";
 import { setupSignOutput } from "./sign-output.js";
+import { searchKey, setupLibrary } from "./studio.js";
 
 const byId = id => document.getElementById(id);
+const workspace = byId("editor-workspace");
+const viewport = workspace.querySelector(".viewport");
+const smallScreen = matchMedia("(max-width: 900px)");
 const controls = {
   template: byId("template"), frame: byId("frame"),
   boardBlue: byId("board-blue"),
@@ -52,9 +56,35 @@ let drawingRoad = null;
 let roadJoin = null;
 let placement = null;
 let clipboard;
-byId("multi-select-mode").addEventListener("click", () => {
-  multiSelectMode = !multiSelectMode;
+let handMode = false;
+let spaceHeld = false;
+let panning;
+let viewX = 0;
+let viewY = 0;
+function syncModes() {
+  const movingView = handMode || spaceHeld;
+  byId("select-mode").setAttribute("aria-pressed", String(!movingView && !placement && !multiSelectMode && !drawingRoad));
+  byId("pan-mode").setAttribute("aria-pressed", String(movingView));
   byId("multi-select-mode").setAttribute("aria-pressed", String(multiSelectMode));
+  viewport.classList.toggle("hand", movingView);
+  byId("pan-hint").hidden = !handMode;
+}
+function chooseMode(mode) {
+  if (drawingRoad || drag) return;
+  setPlacement(null);
+  handMode = mode === "pan";
+  multiSelectMode = mode === "multi";
+  syncModes();
+  svg.focus({ preventScroll: true });
+}
+byId("select-mode").addEventListener("click", () => chooseMode("select"));
+byId("stop-tool").addEventListener("click", () => {
+  chooseMode("select");
+  if (selectionCount()) showSelectionPanel();
+});
+byId("pan-mode").addEventListener("click", () => chooseMode(handMode ? "select" : "pan"));
+byId("multi-select-mode").addEventListener("click", () => {
+  chooseMode(multiSelectMode ? "select" : "multi");
 });
 const selectedIds = new Set();
 const selectedArrows = new Set();
@@ -321,7 +351,7 @@ function travelHistory(backward) {
 byId("undo").addEventListener("click", () => travelHistory(true));
 byId("redo").addEventListener("click", () => travelHistory(false));
 document.addEventListener("keydown", event => {
-  if (event.target.closest?.(".project-dialog")) return;
+  if (event.target.closest?.("dialog, input[type=search]")) return;
   if (byId("editor-workspace").hidden || event.isComposing || !(event.ctrlKey || event.metaKey) || event.altKey) return;
   const key = event.key.toLowerCase();
   if (key !== "z" && key !== "y") return;
@@ -329,22 +359,64 @@ document.addEventListener("keydown", event => {
   travelHistory(key === "z" && !event.shiftKey);
 });
 document.addEventListener("input", event => {
-  if (event.target.closest?.(".project-dialog")) return;
+  if (event.target.closest?.("dialog, input[type=search]")) return;
   if (["INPUT", "TEXTAREA"].includes(event.target?.tagName)) history.group = `input:${event.target.id}:${state.selected}`;
 }, true);
 document.addEventListener("focusout", () => { history.group = null; history.lastGroup = null; }, true);
 document.addEventListener("pointerdown", () => { history.group = null; history.lastGroup = null; }, true);
 
+function setViewPosition(x, y) {
+  const { width, height } = svg.getBoundingClientRect();
+  // Keep part of the sign visible so it can always be grabbed again.
+  const maxX = Math.max(0, (viewport.clientWidth + width) / 2 - Math.min(40, width / 2));
+  const maxY = Math.max(0, (viewport.clientHeight + height) / 2 - Math.min(40, height / 2));
+  viewX = Math.max(-maxX, Math.min(maxX, x));
+  viewY = Math.max(-maxY, Math.min(maxY, y));
+  controls.stage.style.setProperty("--view-x", `${viewX}px`);
+  controls.stage.style.setProperty("--view-y", `${viewY}px`);
+}
+
 function setZoom(value) {
-  zoom = Math.max(50, Math.min(200, value));
+  const previous = zoom;
+  zoom = Math.max(25, Math.min(500, Math.round(value)));
   controls.stage.style.setProperty("--zoom", `${zoom / 100}`);
   byId("zoom-reset").textContent = `${zoom}%`;
-  byId("zoom-out").disabled = zoom === 50;
-  byId("zoom-in").disabled = zoom === 200;
+  byId("zoom-out").disabled = zoom === 25;
+  byId("zoom-in").disabled = zoom === 500;
+  // The pan offsets are relative to the canvas center, so keep that point fixed.
+  const scale = zoom / previous;
+  setViewPosition(viewX * scale, viewY * scale);
+}
+function fitView() {
+  setZoom(100);
+  setViewPosition(0, 0);
 }
 byId("zoom-out").addEventListener("click", () => setZoom(zoom - 25));
 byId("zoom-in").addEventListener("click", () => setZoom(zoom + 25));
-byId("zoom-reset").addEventListener("click", () => setZoom(100));
+byId("zoom-reset").addEventListener("click", fitView);
+viewport.addEventListener("wheel", event => {
+  if (drag || event.altKey || event.shiftKey || !event.deltaY) return;
+  event.preventDefault();
+  const delta = event.deltaY * (event.deltaMode ? 16 : 1);
+  setZoom(zoom * Math.exp(-Math.max(-180, Math.min(180, delta)) / 650));
+}, { passive: false });
+viewport.addEventListener("pointerdown", event => {
+  if (drag || panning || !(event.button === 1 || ((handMode || spaceHeld) && event.button === 0))) return;
+  event.preventDefault();
+  event.stopPropagation();
+  viewport.setPointerCapture(event.pointerId);
+  viewport.classList.add("panning");
+  panning = { id: event.pointerId, x: event.clientX - viewX, y: event.clientY - viewY };
+}, true);
+viewport.addEventListener("pointermove", event => {
+  if (panning?.id !== event.pointerId) return;
+  setViewPosition(event.clientX - panning.x, event.clientY - panning.y);
+});
+viewport.addEventListener("lostpointercapture", event => {
+  if (panning?.id !== event.pointerId) return;
+  panning = null;
+  viewport.classList.remove("panning");
+});
 
 function persist() {
   try {
@@ -370,6 +442,7 @@ function showEditor(open) {
   if (open) {
     ensureEditorFonts();
     render();
+    fitView();
     svg.focus({ preventScroll: true });
   }
   else {
@@ -377,6 +450,14 @@ function showEditor(open) {
     byId("start-title").focus({ preventScroll: true });
   }
 }
+
+function filterProjects() {
+  const query = searchKey(byId("saved-search").value);
+  const list = byId("past-project-list");
+  for (const card of list.children) card.hidden = !searchKey(card.textContent).includes(query);
+  byId("no-matching-projects").hidden = !list.childElementCount || Boolean(list.querySelector("button:not([hidden])"));
+}
+byId("saved-search").addEventListener("input", filterProjects);
 
 function renderStartProjects() {
   byId("resume-project").hidden = !canResume;
@@ -387,9 +468,15 @@ function renderStartProjects() {
     button.type = "button";
     button.className = "secondary";
     button.dataset.project = i;
-    button.textContent = `${projectTitle(saved)}（${date.format(savedAt)}）`;
+    const title = document.createElement("strong");
+    title.textContent = projectTitle(saved);
+    const detail = document.createElement("span");
+    const code = saved.junction === "blank" ? "白紙" : templates[saved.id]?.code;
+    detail.textContent = [code, pastProjects[i].id ? "保存済み" : "自動退避", date.format(savedAt)].filter(Boolean).join(" ・ ");
+    button.append(title, detail);
     return button;
   }));
+  filterProjects();
 }
 
 function projectTitle(saved) {
@@ -401,6 +488,11 @@ function projectTitle(saved) {
 
 const projectTabs = [byId("new-project-tab"), byId("saved-project-tab")];
 function selectProjectTab(tab) {
+  byId("showcase").hidden = tab !== projectTabs[0];
+  byId("start-title").textContent = tab.textContent;
+  byId("template-search").parentElement.hidden = tab !== projectTabs[0];
+  byId("saved-search").parentElement.hidden = tab !== projectTabs[1];
+  byId("start-screen").scrollTop = 0;
   for (const entry of projectTabs) {
     const active = entry === tab;
     entry.setAttribute("aria-selected", String(active));
@@ -446,8 +538,10 @@ byId("save-project-form").addEventListener("submit", event => {
     return;
   }
   Object.assign(state, { projectId, projectName });
+  byId("project-name").textContent = projectName;
   if (resetBackup) Object.assign(resetBackup, { projectId, projectName });
   pastProjects = next;
+  byId("saved-search").value = "";
   persist();
   history.current = snapshot();
   selectProjectTab(projectTabs[1]);
@@ -504,7 +598,10 @@ function openProject(next, archiveIndex = -1) {
       // The current and previous versions remain available.
     }
   }
+  setEditorPage("board");
+  setDock("none");
   showEditor(true);
+  chooseMode("select");
 }
 
 function renderStartPreviews(cards) {
@@ -513,11 +610,7 @@ function renderStartPreviews(cards) {
     const template = templateFor(id === "blank" ? "advance" : id, id === "blank" ? "blank" : "cross");
     const width = template.width ?? board.width;
     if (template.fixed && font) {
-      const items = starterItems(template);
-      const elements = Object.fromEntries(items.map(item => [item.id, itemGeometry(item)]));
-      const { defs, painted } = drawSign({ ...template, blue: template.boardColor }, items, elements, template.innerFrame ? frames.edge : frames.line, `card-${id}-`);
-      const preview = svgNode("svg", { viewBox: `0 0 ${width} ${template.height}`, width, height: template.height }, [defs, painted]);
-      card.querySelector(".start-preview").replaceChildren(preview);
+      card.querySelector(".start-preview").replaceChildren(templatePreviewSvg(template, `card-${id}-`));
       continue;
     }
     const preview = svgNode("svg", { viewBox: `0 0 ${width} ${template.height}`, width, height: template.height }, [
@@ -535,10 +628,22 @@ function renderStartPreviews(cards) {
   }
 }
 
+function templatePreviewSvg(template, prefix) {
+  const items = starterItems(template);
+  const geometry = Object.fromEntries(items.map(item => [item.id, itemGeometry(item)]));
+  const { width, height } = template;
+  const { defs, painted } = drawSign({ ...template, blue: template.boardColor }, items, geometry,
+    template.innerFrame ? frames.edge : frames.line, prefix);
+  return svgNode("svg", { viewBox: `0 0 ${width} ${height}`, width, height }, [defs, painted]);
+}
+
 const svg = svgNode("svg", { tabindex: "0", "aria-label": "標識プレビュー" });
 controls.stage.append(svg);
 new ResizeObserver(() => {
-  if (!byId("editor-workspace").hidden && !drag) render();
+  if (!workspace.hidden && !drag) {
+    setViewPosition(viewX, viewY);
+    render();
+  }
 }).observe(svg);
 const renderReference = setupReferenceImage(svg, () => {
   recordHistory();
@@ -569,6 +674,7 @@ const extraCards = [...selectableTemplates].filter(([id]) => !staticCardIds.has(
   return card;
 });
 byId("start-choices").append(...extraCards);
+setupLibrary();
 byId("start-choices").addEventListener("click", event => {
   const selected = event.target.closest("[data-start-template]")?.dataset.startTemplate;
   if (selected !== "blank" && !selectableTemplates.has(selected)) return;
@@ -612,15 +718,17 @@ for (const control of straightKindControls) {
   for (const [value, label] of Object.entries(straightFigureKinds)) control.add(new Option(label, value));
   control.addEventListener("change", () => changeStraightFigureKind(control.value));
 }
-for (const [key, { name, code, drawingPage, description }] of selectableTemplates) {
-  const source = drawingPage ? ` · 設計図 16-${drawingPage - 3}` : key.startsWith("drawing-") ? ` · ${description}` : "";
-  controls.template.add(new Option(`${name}（${code}）${source}`, key));
+for (const [key, { name, code }] of selectableTemplates) {
+  controls.template.add(new Option(`${code}　${name}`, key));
 }
 for (let count = 2; count <= 12; count++) byId("landmark-count").add(new Option(`${count}文字`, String(count)));
-for (const [id, { distanceLayout }] of Object.entries(templates)) {
+for (const [id, { distanceLayout }] of Object.entries(templates).sort((a, b) => (a[1].drawingPage ?? 0) - (b[1].drawingPage ?? 0))) {
   if (!id.startsWith("drawing-106-a-") || !distanceLayout || id === "drawing-106-a-b22") continue;
-  const { rows, width } = distanceLayout;
-  byId("distance-layout").add(new Option(`${rows}行・${width.toLocaleString("ja-JP")} mm`, id));
+  const { rows, width, model, legacy } = distanceLayout;
+  if (legacy) continue;
+  const label = `${rows}行・${width.toLocaleString("ja-JP")} mm`;
+  const detail = `${model} · 16-${templates[id].drawingPage - 3}`;
+  byId("distance-layout").add(new Option(detail ? `${label} · ${detail}` : label, id));
 }
 for (const [id, { landmarkLayout, width, height }] of Object.entries(templates)) {
   if (!landmarkLayout) continue;
@@ -714,6 +822,13 @@ function textBoxEditor(item, writable = false) {
 }
 
 function syncTextBoxStyle({ style, defaults, scale, background }) {
+  const kind = selectedItem()?.kind;
+  byId("text-box-auto-fit-label").hidden = kind !== "textbox";
+  byId("text-box-auto-fit").checked = style.boxAutoFit !== false;
+  byId("text-box-width-label").textContent = kind === "enclosure" ? "囲いの幅"
+    : style.boxAutoFit === false ? "枠の幅" : "枠の最小幅";
+  byId("text-box-height-label").textContent = kind === "enclosure" ? "囲いの高さ"
+    : style.boxAutoFit === false ? "枠の高さ" : "枠の最小高さ";
   for (const { input, key, initial } of textBoxFields) input.value = roundTenth((style[key] ?? defaults[key] ?? initial) * scale);
   textBoxFillMode.value = style.boxFillMode ?? defaults.boxFillMode ?? "board";
   for (const { input, key } of textBoxColors) {
@@ -791,6 +906,29 @@ function syncBridgeDimensions(item, sources = bridgeSources(currentTemplate())) 
 const editorPanel = byId("editor-title").closest(".editor-panel");
 const editorPages = editorPanel.querySelector(".editor-pages");
 const editorPageButtons = [...byId("editor-pages-nav").querySelectorAll("button")];
+const dockButtons = [...workspace.querySelectorAll("[data-dock]")];
+function setDock(name) {
+  workspace.dataset.dock = name;
+  for (const button of dockButtons) button.setAttribute("aria-pressed", String(button.dataset.dock === name));
+  if (name !== "tools" && name !== "none") setEditorPage(name);
+}
+function showSelectionPanel() {
+  if (smallScreen.matches) setDock("item");
+  else setEditorPage("item");
+}
+for (const button of dockButtons) button.addEventListener("click", () => {
+  const name = button.dataset.dock;
+  setDock(workspace.dataset.dock === name ? "none" : name);
+});
+for (const side of ["tools", "inspector"]) {
+  const button = byId("toggle-" + side);
+  button.addEventListener("click", () => {
+    const closed = workspace.classList.toggle("hide-" + side);
+    button.setAttribute("aria-expanded", String(!closed));
+  });
+}
+setDock("none");
+smallScreen.addEventListener("change", () => setDock("none"));
 let inspectedSelection = "";
 function setEditorPage(page) {
   if (editorPanel.dataset.page === page) return;
@@ -806,7 +944,16 @@ function syncInspector() {
   const multiple = selectionCount() > 1;
   const item = selectedItem();
   const inspection = [...selectedIds, ...[...selectedArrows].map(index => `arrow:${index}`)].join("|");
-  if (inspection && inspection !== inspectedSelection) setEditorPage("item");
+  if (inspection !== inspectedSelection) {
+    const fromLayers = editorPanel.dataset.page === "layers" && byId("layers").contains(document.activeElement);
+    // Opening the mobile drawer during pointerdown changes the SVG coordinate system.
+    if (!fromLayers && !(smallScreen.matches && document.activeElement === svg)) {
+      const page = inspection ? "item" : "board";
+      if (smallScreen.matches) setDock(inspection && !placement ? page : "none");
+      else setEditorPage(page);
+      editorPages.scrollTop = 0;
+    }
+  }
   inspectedSelection = inspection;
   if (multiple || item?.kind !== "expressway") selectedBadgePart = "";
   controls.inspector.hidden = !item || multiple;
@@ -819,8 +966,8 @@ function syncInspector() {
   controls.itemLatinFont.value = item.latinFont ?? "";
   byId("item-title").textContent = kindLabel[kind];
   byId("text-fields").hidden = kind !== "text";
-  for (const input of [controls.roman, controls.lineGap, controls.romanWidth]) {
-    input.closest("label").hidden = Boolean(item.verticalPlace);
+  for (const input of [controls.roman, controls.lineGap, controls.japaneseWidth, controls.romanWidth]) {
+    input.closest("label").hidden = kind !== "text" || Boolean(item.verticalPlace && input !== controls.japaneseWidth);
   }
   byId("single-text-field").hidden = kind !== "label";
   byId("box-text-field").hidden = kind !== "textbox";
@@ -830,7 +977,7 @@ function syncInspector() {
   byId("text-box-fields").hidden = !textBoxEditor(item);
   byId("text-box-width-label").textContent = kind === "enclosure" ? "囲いの幅" : "枠の最小幅";
   byId("text-box-height-label").textContent = kind === "enclosure" ? "囲いの高さ" : "枠の最小高さ";
-  for (const input of byId("text-box-fields").querySelectorAll("input, select")) {
+  for (const input of controls.inspector.querySelectorAll("#text-box-fields input, .box-style-details input, .box-style-details select")) {
     input.closest("label").hidden = kind === "enclosure" &&
       !["text-box-width", "text-box-height", "text-box-border-width", "text-box-border-color"].includes(input.id);
   }
@@ -900,8 +1047,15 @@ function syncBoard() {
   }
   byId("distance-layout-control").hidden = !template.distanceLayout;
   if (template.distanceLayout) {
-    const { rows, width } = template.distanceLayout;
-    byId("distance-layout").value = `drawing-106-a-${rows}r-${width}`;
+    const { rows, width, legacy } = template.distanceLayout;
+    const select = byId("distance-layout");
+    select.querySelector("[data-legacy-distance]")?.remove();
+    if (legacy && state.id.startsWith("drawing-106-a-") && state.id !== "drawing-106-a-b22") {
+      const option = new Option(`${rows}行・${width.toLocaleString("ja-JP")} mm · 旧プリセット`, state.id);
+      option.dataset.legacyDistance = "";
+      select.add(option);
+    }
+    select.value = [...select.options].some(option => option.value === state.id) ? state.id : `drawing-106-a-${rows}r-${width}`;
   }
   byId("landmark-count-control").hidden = !template.capsuleModule;
   byId("landmark-layout-control").hidden = !template.landmarkLayout;
@@ -916,6 +1070,9 @@ function syncBoard() {
     directionSelect.value = state.id;
   }
   if (template.capsuleModule) byId("landmark-count").value = String(/-(\d+)$/.exec(state.id)?.[1] ?? 5);
+  for (const select of document.querySelectorAll("#layout-heading ~ label select")) {
+    select.title = select.selectedOptions[0]?.text ?? "";
+  }
   controls.frame.value = state.frame;
   controls.frame.closest("label").hidden = Boolean(templates[state.id].transparent);
   if ((template.capsuleModule || template.landmarkFrame) && state.junction !== "blank") controls.frame.closest("label").hidden = true;
@@ -950,6 +1107,7 @@ byId("roadname-roman").addEventListener("input", event => {
 function syncTextPresetExample(applied = null) {
   const preset = guidanceTextPresets[controls.textPreset.value];
   byId("apply-text-size-preset").disabled = !preset;
+  byId("apply-text-size-preset").hidden = !preset;
   const result = applied === null ? "" : applied ? ` · 地名${applied}件に適用` : " · 新しく置く地名に適用";
   byId("text-size-example").textContent = preset ? `基準字高　漢字 ${preset.height} mm ／ ローマ字大文字 ${preset.height / 2} mm${result}` : "";
 }
@@ -973,14 +1131,18 @@ function syncOptions(items, template) {
 
 function renderLayerRows(layers, active) {
   const list = byId("layers");
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset : {};
+  let nextFocus;
   const rows = [...layers].reverse().map(({ id, label, hidden, selected }) => {
     const row = document.createElement("div");
     row.className = "layer-row";
+    row.classList.toggle("layer-hidden", Boolean(hidden));
     const select = document.createElement("button");
     select.type = "button";
     select.className = "secondary layer-select";
     select.dataset.layer = id;
     select.textContent = label;
+    select.title = label;
     select.setAttribute("aria-pressed", String(Boolean(selected)));
     const visibility = document.createElement("button");
     visibility.type = "button";
@@ -988,11 +1150,15 @@ function renderLayerRows(layers, active) {
     visibility.dataset.visibility = id;
     visibility.textContent = hidden ? "表示" : "非表示";
     visibility.setAttribute("aria-label", `${label}を${hidden ? "表示" : "非表示"}`);
+    if (focused.layer === id) nextFocus = select;
+    if (focused.visibility === id) nextFocus = visibility;
     row.append(select, visibility);
     return row;
   });
   list.replaceChildren(...rows);
+  nextFocus?.focus({ preventScroll: true });
   const index = layers.findIndex(layer => layer.id === active);
+  byId("layers-empty").hidden = layers.length > 0;
   byId("layer-up").disabled = index < 0 || index === layers.length - 1;
   byId("layer-down").disabled = index <= 0;
 }
@@ -1157,6 +1323,9 @@ function directionPanelGuide(template) {
 function render() {
   if (drawingRoad) { renderRoadDraft(); return; }
   const template = currentTemplate();
+  const name = projectTitle(state);
+  if (byId("project-name").textContent !== name) byId("project-name").textContent = name;
+  byId("duplicate-selection").disabled = byId("delete-selection").disabled = !selectionCount();
   const frame = currentFrame();
   const items = currentItems();
   const sources = items.some(item => item.kind === "bridge") ? bridgeSources(template) : [];
@@ -1220,7 +1389,7 @@ function render() {
     const input = byId(`arrow-${direction}`);
     const index = template.arrowSpecs.findIndex(spec => spec.key === direction && spec.head);
     input.disabled = index < 0 || template.hiddenArrows[index];
-    if (direction === "diagonal") input.closest("label").hidden = index < 0;
+    input.closest("label").hidden = input.disabled;
     const spec = template.arrowSpecs[index];
     syncArrowMeasurement(input, spec?.endAdjustments.head ?? 0, spec?.endAdjustments.headMin ?? -200,
       spec ? arrowScale(arrowSettings(index)) : 1);
@@ -1231,6 +1400,7 @@ function render() {
     }
   }
   const selectedSpec = chosenArrow && template.arrowSpecs[selectedArrow];
+  byId("board-arrow-details").hidden = !byId("arrow-controls").querySelector("label:not([hidden])");
   if (selectedSpec?.head && !headDirections.includes(selectedSpec.key) && selectionCount() === 1) {
     const [x, y] = arrowEnds(chosenArrow, selectedSpec).head;
     activeHeadHandles.push(svgNode("circle", { cx: x, cy: y, r: svgUiLength(8), class: "arrow-handle", "data-arrow": selectedSpec.key }));
@@ -1265,7 +1435,7 @@ function render() {
     fill: "none", stroke: "#8ee8ff", "stroke-width": 2, "vector-effect": "non-scaling-stroke",
     "stroke-dasharray": "5 4", "pointer-events": "none", rx: 12,
   }));
-  if (selected && selectionCount() <= 1 && hasTextWidth(selected.kind)) {
+  if (selected && selectionCount() <= 1 && (hasTextWidth(selected.kind) || selected.kind === "textbox")) {
     const box = elements[selected.id].box;
     for (const [side, x] of [["left", box.x1], ["right", box.x2]]) {
       const handleWidth = svgUiLength(14), handleHeight = svgUiLength(20);
@@ -1354,7 +1524,7 @@ function render() {
       : `${!font ? "日本語" : "英数字"}の書体を読み込めませんでした。ページを再読み込みしてください。`;
   } else {
     controls.fontStatus.textContent = invalid.length
-      ? `${invalid.map(itemLabel).join("、")}を調整すると、SVGを保存できます。`
+      ? `${invalid.map(itemLabel).join("、")}の位置や文字を調整すると、画像を書き出せます。`
       : "";
   }
 }
@@ -1699,13 +1869,19 @@ function setPlacement(next) {
   if (drag?.placement) endDrag();
   placement?.button.setAttribute("aria-pressed", "false");
   placement = next;
+  if (next) {
+    handMode = multiSelectMode = false;
+    if (smallScreen.matches) setDock("none");
+  }
+  syncModes();
+  byId("active-tool").hidden = !next;
+  byId("tool-name").textContent = next?.button.dataset.label ?? "";
   placement?.button.setAttribute("aria-pressed", "true");
   controls.stage.classList.toggle("drawing-road", Boolean(placement) || Boolean(drawingRoad));
   controls.stage.classList.toggle("placing-figure", Boolean(placement));
   controls.stage.classList.toggle("cutting-road", placement?.kind === "split");
-  byId("placement-hint").textContent = !placement ? "" : placement.kind === "split" ? "直線の分けたい位置をクリックします。Escで終了。" : placement.linear
-    ? "起点の頂点に吸い付くと幅を引き継ぎます。Ctrlで解除、Shiftで15°刻み、Escで終了。"
-    : "板面で図形の中心をクリックします。Escで終了。";
+  byId("placement-hint").textContent = !placement ? "" : placement.kind === "split" ? "分割したい位置を選択" : placement.linear
+    ? "始点から終点までドラッグ" : "板面をクリックして配置";
   render();
 }
 
@@ -1748,6 +1924,12 @@ function setDrawingRoad(active) {
     drawingRoad = null;
   }
   byId("draw-road").setAttribute("aria-pressed", String(active));
+  handMode = multiSelectMode = false;
+  syncModes();
+  if (smallScreen.matches) setDock("none");
+  for (const button of dockButtons) button.disabled = active && !["none", "layers"].includes(button.dataset.dock);
+  for (const id of ["select-mode", "multi-select-mode", "pan-mode", "toggle-tools"]) byId(id).disabled = active;
+  if (active) byId("duplicate-selection").disabled = byId("delete-selection").disabled = true;
   byId("draw-draft-controls").hidden = !active;
   controls.template.disabled = active;
   document.querySelector(".workspace").classList.toggle("drawing-draft", active);
@@ -1838,10 +2020,12 @@ byId("draw-road").addEventListener("click", () => setDrawingRoad(!drawingRoad));
 byId("confirm-road-draft").addEventListener("click", confirmRoadDraft);
 byId("cancel-road-draft").addEventListener("click", () => setDrawingRoad(false));
 document.addEventListener("keydown", event => {
-  if (event.target.closest?.(".project-dialog") || byId("editor-workspace").hidden || event.key !== "Escape") return;
+  if (event.target.closest?.("dialog, input[type=search]") || workspace.hidden || event.key !== "Escape" || event.isComposing) return;
   if (drawingRoad) setDrawingRoad(false);
   else if (placement) setPlacement(null);
   else if (roadJoin) { roadJoin = null; render(); }
+  else if (handMode || multiSelectMode) chooseMode("select");
+  else if (!drag) selectItem("");
 });
 
 function selectedStraightRoads(template) {
@@ -2015,10 +2199,77 @@ function deleteSelection() {
 }
 byId("remove").addEventListener("click", () => {
   deleteSelection();
-  controls.selection.focus();
+  svg.focus({ preventScroll: true });
 });
 byId("remove-selected").addEventListener("click", deleteSelection);
 byId("remove-arrow").addEventListener("click", deleteSelection);
+byId("delete-selection").addEventListener("click", () => {
+  if (drawingRoad || drag || !selectionCount()) return;
+  deleteSelection();
+  svg.focus({ preventScroll: true });
+});
+function duplicateSelection() {
+  if (!selectionCount() || drag || drawingRoad) return;
+  const previous = clipboard;
+  try {
+    copySelection(false);
+    if (clipboard !== previous) pasteSelection();
+  } finally {
+    clipboard = previous;
+  }
+}
+byId("duplicate-selection").addEventListener("click", duplicateSelection);
+document.addEventListener("keydown", event => {
+  if (workspace.hidden || drag || drawingRoad || event.isComposing || event.altKey || event.shiftKey ||
+      event.target.closest("dialog, input, textarea, select, [contenteditable]")) return;
+  const key = event.key.toLowerCase();
+  if (event.ctrlKey || event.metaKey) {
+    if (key === "d" && selectionCount()) {
+      event.preventDefault();
+      if (!event.repeat) duplicateSelection();
+    }
+    return;
+  }
+  if (event.code === "Space" && !event.target.closest("button, summary, a")) {
+    event.preventDefault();
+    spaceHeld = true;
+    syncModes();
+  } else if (key === "v" || key === "h") {
+    chooseMode(key === "h" ? "pan" : "select");
+  }
+});
+function releaseSpace() {
+  spaceHeld = false;
+  syncModes();
+}
+window.addEventListener("blur", releaseSpace);
+document.addEventListener("keyup", event => {
+  if (event.code === "Space") releaseSpace();
+});
+
+svg.addEventListener("dblclick", event => {
+  if (drawingRoad || placement || handMode || selectionCount() !== 1) return;
+  const item = selectedItem();
+  if (!item) return;
+  const targetId = event.target.dataset.item ?? event.target.dataset.expresswayOwner;
+  if (targetId !== item.id) {
+    // Pointer capture can deliver the click to the SVG root instead of the label.
+    if (event.target !== svg) return;
+    const { x, y } = pointerPosition(event);
+    const box = elements[item.id]?.box;
+    if (!box || x < box.x1 || x > box.x2 || y < box.y1 || y > box.y2) return;
+  }
+  const fields = { text: controls.place, label: controls.singleText, textbox: controls.boxText,
+    roadname: controls.badgeName, expressway: controls.badgeName, distance: controls.distance, route: controls.number };
+  const field = fields[item.kind];
+  if (!field) return;
+  workspace.classList.remove("hide-inspector");
+  byId("toggle-inspector").setAttribute("aria-expanded", "true");
+  showSelectionPanel();
+  field.focus({ preventScroll: true });
+  field.select();
+  field.scrollIntoView({ block: "nearest" });
+});
 
 function copySelection(cut) {
   const key = layoutKey(state.id, state.junction);
@@ -2095,7 +2346,7 @@ function pasteSelection() {
 }
 
 document.addEventListener("keydown", event => {
-  if (event.target.closest?.(".project-dialog")) return;
+  if (event.target.closest?.("dialog")) return;
   if (byId("editor-workspace").hidden || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.isComposing || drag || drawingRoad) return;
   const key = event.key.toLowerCase();
   if (!["c", "x", "v"].includes(key)) return;
@@ -2109,7 +2360,7 @@ document.addEventListener("keydown", event => {
 });
 
 document.addEventListener("keydown", event => {
-  if (event.target.closest?.(".project-dialog")) return;
+  if (event.target.closest?.("dialog")) return;
   if (byId("editor-workspace").hidden || event.key !== "Delete" || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || drawingRoad) return;
   const target = event.target;
   if (target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName)) return;
@@ -2148,6 +2399,13 @@ textBoxFillMode.addEventListener("change", () => {
   editor.style.boxFillMode = textBoxFillMode.value;
   if (editor.style.boxFillMode === "custom") editor.style.boxFillColor ??= editor.background;
   history.group = null;
+  refresh();
+});
+
+byId("text-box-auto-fit").addEventListener("change", event => {
+  const item = selectedItem();
+  if (item?.kind !== "textbox") return;
+  item.boxAutoFit = event.target.checked;
   refresh();
 });
 
@@ -2540,35 +2798,50 @@ function snapMovement(box, dx, dy, event) {
   return Math.abs(correction) <= tolerance ? [dx + correction * ux, dy + correction * uy] : [dx, dy];
 }
 
-function snapRouteToRoad(item, box, dx, dy, event) {
-  if (item.kind !== "route" || event.ctrlKey || event.metaKey) return [dx, dy];
+function routeSnapLines() {
   const template = currentTemplate();
   const base = activeArrowLayout();
-  const center = boxCenter(box).map((value, axis) => value + (axis === 0 ? dx : dy));
-  const tolerance = snapTolerance();
-  let nearest;
-  template.arrowSpecs.forEach((spec, index) => {
-    if (template.hiddenArrows[index] || !spec.line || spec.line.length < 2 || spec.circular?.closed) return;
-    const settings = arrowSettings(index), source = base.arrows[index];
-    if (!source?.length) return;
-    const xs = source.map(point => point[0]), ys = source.map(point => point[1]);
-    const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
-    const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+  const lines = template.arrowSpecs.flatMap((spec, index) => {
+    if (template.hiddenArrows[index]) return [];
+    const settings = arrowSettings(index);
+    const [cx, cy] = boxCenter(pointBounds(base.arrows[index]));
     const angle = arrowRotation(spec, settings), scale = arrowScale(settings);
-    const placed = spec.line.map(([x, y]) => {
+    const { tail, head } = spec.endAdjustments;
+    const points = spec.ringCenter ? Array.from({ length: 73 }, (_, i) => {
+      const a = i * Math.PI / 36;
+      const r = roundaboutDefaults.radius - arrowRoadWidth(settings, spec) / 2;
+      return [spec.ringCenter[0] + r * Math.cos(a), spec.ringCenter[1] + r * Math.sin(a)];
+    }) : roadCenterline(base.arrowSpecs[index], tail, head);
+    if (points.length < 2) return [];
+    return [points.map(([x, y]) => {
       const [rx, ry] = rotateVector([(x - cx) * scale, (y - cy) * scale], angle);
       return [cx + (settings.dx ?? 0) + rx, cy + (settings.dy ?? 0) + ry];
-    });
+    })];
+  });
+  return lines.concat(currentItems().filter(item => item.kind === "bridge" && !item.hidden)
+    .map(item => elements[item.id].endShape.ends));
+}
+
+function snapRouteToRoad(box, dx, dy, event) {
+  if (!drag.roadLines || event.ctrlKey || event.metaKey || event.shiftKey) return null;
+  const [cx, cy] = boxCenter(box);
+  const center = [cx + dx, cy + dy];
+  const tolerance = snapTolerance();
+  let nearest;
+  for (const placed of drag.roadLines) {
     for (let i = 1; i < placed.length; i++) {
       const [a, b] = [placed[i - 1], placed[i]];
       const vx = b[0] - a[0], vy = b[1] - a[1];
       const ratio = Math.max(0, Math.min(1, ((center[0] - a[0]) * vx + (center[1] - a[1]) * vy) / (vx * vx + vy * vy || 1)));
       const point = [a[0] + ratio * vx, a[1] + ratio * vy];
       const distance = Math.hypot(center[0] - point[0], center[1] - point[1]);
-      if (distance <= tolerance && (!nearest || distance < nearest.distance)) nearest = { point, distance };
+      if (distance <= tolerance && (!nearest || distance < nearest.distance)) nearest = { point, distance, a, b };
     }
-  });
-  if (!nearest) return [dx, dy];
+  }
+  if (!nearest) return null;
+  drag.snapTargets = null;
+  const { a, b } = nearest;
+  drag.guides = [{ x1: a[0], y1: a[1], x2: b[0], y2: b[1] }];
   return [dx + nearest.point[0] - center[0], dy + nearest.point[1] - center[1]];
 }
 
@@ -3350,8 +3623,8 @@ svg.addEventListener("pointerdown", event => {
   if (widthHandle && selectedItem()) {
     const item = selectedItem();
     const box = elements[item.id].box;
-    drag = { widthHandle, item, pointer: event.pointerId, start: pointerPosition(event),
-      widthScale: item.widthScale, dx: item.dx, width: box.x2 - box.x1, initialState };
+    drag = { widthHandle, item, box, pointer: event.pointerId, start: pointerPosition(event),
+      widthScale: item.widthScale, dx: item.dx, dy: item.dy, width: box.x2 - box.x1, initialState };
     history.group = `drag:${item.id}`;
     svg.setPointerCapture(event.pointerId);
     controls.stage.classList.add("dragging");
@@ -3376,6 +3649,7 @@ svg.addEventListener("pointerdown", event => {
   if (!item) return;
   const { dx, dy } = item;
   drag = { item, pointer: event.pointerId, start: pointerPosition(event), dx, dy, box: { ...elements[item.id].box }, initialState };
+  if (item.kind === "route") drag.roadLines = routeSnapLines();
   history.group = `drag:${item.id}`;
   svg.setPointerCapture(event.pointerId);
   controls.stage.classList.add("dragging");
@@ -3448,6 +3722,21 @@ svg.addEventListener("pointermove", event => {
     return;
   }
   if (drag.widthHandle) {
+    if (drag.item.kind === "textbox") {
+      const { item, box } = drag;
+      const sign = drag.widthHandle === "right" ? 1 : -1;
+      const scale = figureSizeScale(item);
+      const outline = item.boxOuterWidth ? ((item.boxOuterGap ?? 0) + item.boxOuterWidth) * scale : 0;
+      const desired = box.x2 - box.x1 + sign * (x - drag.start.x);
+      item.boxWidth = Math.max(1, (desired - 2 * outline) / scale);
+      const bounds = itemGeometry(item).bounds;
+      const template = currentTemplate();
+      const dx = drag.dx + sign * (bounds.x2 - bounds.x1 - (box.x2 - box.x1)) / 2;
+      Object.assign(item, constrain(bounds, template.height, dx, drag.dy, template.width));
+      syncPosition();
+      refresh();
+      return;
+    }
     const change = (x - drag.start.x) * (drag.widthHandle === "right" ? 1 : -1);
     const next = Math.max(25, Math.min(200, Math.round(drag.widthScale * (1 + change / Math.max(1, drag.width)))));
     const widthChange = drag.width * (next / drag.widthScale - 1);
@@ -3461,8 +3750,8 @@ svg.addEventListener("pointermove", event => {
     return;
   }
   const [axisX, axisY] = dragDelta(x - drag.start.x, y - drag.start.y, event.shiftKey);
-  const [routeX, routeY] = snapRouteToRoad(drag.item, drag.box, axisX, axisY, event);
-  const [moveX, moveY] = snapMovement(drag.box, routeX, routeY, event);
+  const roadSnap = snapRouteToRoad(drag.box, axisX, axisY, event);
+  const [moveX, moveY] = roadSnap ?? snapMovement(drag.box, axisX, axisY, event);
   move(drag.item, drag.dx + moveX, drag.dy + moveY);
 });
 for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
@@ -3507,14 +3796,17 @@ for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
       endDrag();
       controls.stage.classList.remove("selecting");
       render();
+      if (selectionCount()) showSelectionPanel();
+      else if (smallScreen.matches) setDock("none");
       return;
     }
     endDrag(type !== "pointerup");
+    if (type === "pointerup" && !placement && selectionCount()) showSelectionPanel();
     controls.stage.classList.remove("selecting");
   });
 }
 svg.addEventListener("keydown", event => {
-  if (drawingRoad) return;
+  if (drawingRoad || handMode || spaceHeld) return;
   const deltas = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   if (selectionCount() > 1 && Object.hasOwn(deltas, event.key)) {
     event.preventDefault();
@@ -3548,10 +3840,11 @@ svg.addEventListener("keydown", event => {
 
 function setOutputDisabled(disabled, previewDisabled = disabled) {
   controls.download.disabled = byId("download-png").disabled = disabled;
+  byId("export-menu").disabled = disabled;
   byId("open-reflection").disabled = previewDisabled;
 }
 
-setupSignOutput(byId, () => {
+const openReflection = setupSignOutput(byId, () => {
   const template = currentTemplate();
   return svgNode("svg", {
     viewBox: `0 0 ${template.width} ${template.height}`,
@@ -3559,6 +3852,14 @@ setupSignOutput(byId, () => {
   }, [artwork.defs.cloneNode(true), artwork.painted.cloneNode(true)]);
 }, currentTemplate, extension => state.junction === "cross" ? `aokan-${state.id}.${extension}`
   : `aokan-${state.id}-${state.junction}.${extension}`);
+byId("showcase-preview").addEventListener("click", () => {
+  const template = templateFor("drawing-junction-roadname", "cross");
+  openReflection(template, async () => {
+    await ensureEditorFonts();
+    if (!font || !latinFont()) throw new Error("Preview fonts unavailable");
+    return templatePreviewSvg(template, "showcase-");
+  });
+});
 
 async function loadArial(getFile, errorMessage) {
   controls.arialError.textContent = "";

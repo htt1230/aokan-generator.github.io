@@ -372,6 +372,20 @@ function circularSamples(circle, radius, from, to) {
 const arcLength = circle => circle.radius * Math.abs(circle.sweep);
 const arcRoadLength = circle => circle.startExtension + arcLength(circle) + circle.endExtension;
 
+export function roadCenterline(spec, tail, head) {
+  if (spec.circular) {
+    const circle = { ...spec.circular, startExtension: tail, endExtension: head };
+    const length = arcRoadLength(circle);
+    const steps = Math.max(2, Math.ceil(Math.abs(circle.sweep) / (Math.PI / 36)));
+    return Array.from({ length: steps + 1 }, (_, i) => arcRoadPoint(circle, circle.radius, i * length / steps));
+  }
+  if (!spec.line?.length) return [];
+  const line = [...spec.line];
+  if (spec.tail) line[0] = extend(line[0], spec.tail, tail);
+  if (spec.head) line[line.length - 1] = extend(line.at(-1), spec.head, head);
+  return spec.curved ? smooth(line) : line;
+}
+
 function arcAngleAt(circle, distance) {
   const offset = Math.max(0, Math.min(arcLength(circle), distance - circle.startExtension));
   return circle.start + Math.sign(circle.sweep) * offset / circle.radius;

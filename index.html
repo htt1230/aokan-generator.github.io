@@ -4,33 +4,33 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f2f5fa">
-  <title>青看板ジェネレーター | 無料で道路案内標識を作成・SVG出力</title>
-  <meta name="description" content="青看板ジェネレーター（Aokan Generator）は、北海道の道路案内標識をモデルに青看板を無料で作成できるブラウザーアプリです。地名・矢印・路線番号を編集し、完成した標識をSVGで保存できます。">
+  <title>あおかん工房 | 青看板ジェネレーター・SVG出力</title>
+  <meta name="description" content="あおかん工房は、北海道の道路案内標識をモデルに青看板を無料で作成できるブラウザーアプリです。地名・矢印・路線番号を編集し、完成した標識をSVGで保存できます。">
   <meta name="robots" content="index, follow, max-image-preview:large">
   <link rel="canonical" href="https://htt1230.github.io/aokan-generator.github.io/">
   <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml" sizes="any">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="ja_JP">
-  <meta property="og:site_name" content="青看板ジェネレーター">
-  <meta property="og:title" content="青看板ジェネレーター | 無料で道路案内標識を作成・SVG出力">
+  <meta property="og:site_name" content="あおかん工房">
+  <meta property="og:title" content="あおかん工房 | 青看板ジェネレーター・SVG出力">
   <meta property="og:description" content="北海道の道路案内標識をモデルに、地名や矢印、路線番号を組み合わせて青看板を作成。完成した標識をSVGで保存できます。">
   <meta property="og:url" content="https://htt1230.github.io/aokan-generator.github.io/">
   <meta property="og:image" content="https://htt1230.github.io/aokan-generator.github.io/assets/aokan-og.png">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="青看板ジェネレーターで作成した北海道の道路案内標識の作例">
+  <meta property="og:image:alt" content="北海道の地名を使った道路案内標識の作例">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="青看板ジェネレーター | 無料で道路案内標識を作成・SVG出力">
+  <meta name="twitter:title" content="あおかん工房 | 青看板ジェネレーター・SVG出力">
   <meta name="twitter:description" content="北海道の道路案内標識をモデルに、ブラウザーで青看板を作成してSVGで保存。">
   <meta name="twitter:image" content="https://htt1230.github.io/aokan-generator.github.io/assets/aokan-og.png">
-  <meta name="twitter:image:alt" content="青看板ジェネレーターで作成した北海道の道路案内標識の作例">
+  <meta name="twitter:image:alt" content="北海道の地名を使った道路案内標識の作例">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@type": "WebApplication",
-    "name": "青看板ジェネレーター",
-    "alternateName": ["Aokan Generator", "Japanese Road Sign Generator"],
+    "name": "あおかん工房",
+    "alternateName": ["青看板ジェネレーター", "Aokan Generator", "Japanese Road Sign Generator"],
     "description": "北海道の道路案内標識をモデルに、地名・矢印・路線番号を編集して青看板を作成し、SVGで保存できる無料のブラウザーアプリ。",
     "url": "https://htt1230.github.io/aokan-generator.github.io/",
     "image": "https://htt1230.github.io/aokan-generator.github.io/assets/aokan-og.png",
@@ -44,55 +44,85 @@
   }
   </script>
   <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./studio.css">
   <script src="./assets/opentype.min.js" defer></script>
   <script type="module" src="./app.js"></script>
 </head>
-<body>
+<body class="studio">
   <a class="skip-link" id="skip-to-content" href="#start-title">本文へ移動</a>
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <img src="assets/favicon.svg" style="width: 50px; height: 50px;" alt="青看板ジェネレーター">
-        <div>
-          <h1 class="moji">青看板ジェネレーター</h1>
-          <p>北海道の一般道路案内標識</p>
-        </div>
+        <img class="brand-symbol" src="./assets/favicon.svg" width="36" height="36" alt="">
+        <h1><img class="brand-wordmark" src="./assets/aokan-wordmark.svg" width="800" height="160" alt="あおかん工房"></h1>
       </div>
       <div class="project-tabs" id="project-tabs" role="tablist" aria-label="作品">
         <button id="new-project-tab" role="tab" aria-selected="true" aria-controls="new-project-panel" type="button">新規作成</button>
         <button id="saved-project-tab" role="tab" aria-selected="false" aria-controls="saved-project-panel" tabindex="-1" type="button">保存済み</button>
       </div>
       <div class="toolbar" id="editor-toolbar" hidden>
-        <button id="open-start" class="secondary" type="button">メイン画面</button>
-        <button id="undo" class="secondary" type="button" title="元に戻す（Ctrl+Z）" disabled>元に戻す</button>
-        <button id="redo" class="secondary" type="button" title="やり直す（Ctrl+Shift+Z）" disabled>やり直す</button>
-        <label class="template-control">標識の種類
-          <select id="template"></select>
-        </label>
-        <label id="landmark-count-control" hidden>著名地点の文字数
-          <select id="landmark-count"></select>
-        </label>
-        <label id="distance-layout-control" hidden>106-Aの行数と板面幅
-          <select id="distance-layout"></select>
-        </label>
-        <label id="landmark-layout-control" hidden>114-Aの行数と板面寸法
-          <select id="landmark-layout"></select>
-        </label>
-        <label id="direction-layout-control" hidden>108系の設計図と板面寸法
-          <select id="direction-layout"></select>
-        </label>
-        <button id="save-project" class="secondary" type="button">作品を保存</button>
-        <button id="download" class="primary" type="button" disabled>SVGを保存</button>
-        <button id="download-png" class="secondary" type="button" disabled>PNGを保存</button>
+        <button type="button" id="open-start" data-icon="home" title="作品一覧に戻る" aria-label="ホーム" ><span>ホーム</span></button>
+        <div class="history-buttons">
+          <button type="button" id="undo" data-icon="undo" title="元に戻す（Ctrl+Z）" aria-label="元に戻す" disabled><span>元に戻す</span></button>
+          <button type="button" id="redo" data-icon="redo" title="やり直す（Ctrl+Shift+Z）" aria-label="やり直す" disabled><span>やり直す</span></button>
+        </div>
+        <span id="project-name"></span>
+        <button type="button" id="open-reflection" data-icon="cube" title="3Dプレビュー" aria-label="3Dプレビュー" disabled><span>3D<span class="reflection-label-long">プレビュー</span></span></button>
+        <button type="button" id="save-project" data-icon="save" title="このブラウザーに作品を保存" aria-label="作品を保存" ><span>作品を保存</span></button>
+        <div class="export-wrap">
+          <button type="button" id="export-menu" data-icon="download" title="画像を書き出す" aria-label="書き出し" aria-expanded="false" aria-controls="export-options"><span>書き出し</span></button>
+          <div id="export-options" hidden>
+            <button id="download" type="button" disabled><b>SVG</b>ベクター画像</button>
+            <button id="download-png" type="button" disabled><b>PNG</b>サイズを指定</button>
+          </div>
+        </div>
       </div>
     </div>
   </header>
   <main id="start-screen" class="start-screen" aria-labelledby="start-title">
+    <section id="showcase" class="showcase" aria-labelledby="showcase-title">
+      <div class="showcase-copy">
+        <h2 id="showcase-title">
+          <span class="showcase-title-lead">架空の<span class="aokanfont"><span lang="ja">青看板</span><span lang="en">aokanban</span></span>を</span><br>
+          作れちゃうんですね～これが。
+        </h2>
+        <p>地名や矢印を組み合わせて、自分の道路案内標識を。3Dプレビューで反射や裏面も見られます。</p>
+        <div class="showcase-actions">
+          <button id="showcase-preview" type="button" data-icon="cube">3Dで見る</button>
+          <a href="#start-title">テンプレートから作る <span aria-hidden="true">↓</span></a>
+        </div>
+      </div>
+      <div class="showcase-scene">
+        <div class="showcase-plate" id="showcase-plate" aria-hidden="true">
+          <div class="showcase-face">
+            <img src="./assets/previews/drawing-junction-roadname.webp" width="365" height="280" fetchpriority="high" alt="">
+          </div>
+          <div class="showcase-back"><i></i><i></i><i></i></div>
+          <div class="showcase-edge showcase-edge-top"></div>
+          <div class="showcase-edge showcase-edge-bottom"></div>
+          <div class="showcase-edge showcase-edge-left"></div>
+          <div class="showcase-edge showcase-edge-right"></div>
+        </div>
+        <button id="showcase-spin" type="button" title="看板を回転" aria-label="看板を1回転させる"></button>
+        <button id="showcase-motion" type="button" aria-controls="showcase-plate" hidden>回転を停止</button>
+      </div>
+    </section>
     <div class="start-heading">
-      <h2 id="start-title" tabindex="-1">看板を作る</h2>
+      <h2 id="start-title" tabindex="-1">新規作成</h2>
+      <div class="search-field" data-icon="search"><input type="search" id="template-search" placeholder="標識名・番号で検索" aria-label="テンプレートを検索"></div>
+      <div class="search-field" data-icon="search" hidden><input type="search" id="saved-search" placeholder="作品名・標識番号で検索" aria-label="保存済みの作品を検索"></div>
     </div>
     <div id="new-project-panel" role="tabpanel" aria-labelledby="new-project-tab">
-    <div class="project-actions"><button id="new-from-catalog" class="secondary" type="button">PDF標識一覧から作成</button></div>
+    <div class="project-actions">
+      <nav id="template-filters" aria-label="テンプレートの分類">
+        <button type="button" data-filter="all" aria-pressed="true">すべて</button>
+        <button type="button" data-filter="direction" aria-pressed="false">方面・方向</button>
+        <button type="button" data-filter="route" aria-pressed="false">路線番号・通称名</button>
+        <button type="button" data-filter="place" aria-pressed="false">地点・施設</button>
+      </nav>
+      <button id="new-from-catalog" class="secondary" type="button" data-icon="book">PDF標識一覧</button>
+    </div>
+    <p id="no-templates" role="status" hidden>一致するテンプレートがありません。標識名か番号を変えてください。</p>
     <div class="start-choices" id="start-choices">
       <button class="start-card" data-start-template="blank" type="button">
         <span class="start-preview" aria-hidden="true"><img src="./assets/previews/blank.webp" width="327" height="280" alt="" decoding="async"></span>
@@ -179,12 +209,13 @@
     <section id="saved-project-panel" role="tabpanel" aria-labelledby="saved-project-tab" hidden>
       <div class="project-actions"><button id="resume-project" class="secondary" type="button" hidden>前回の続き</button></div>
       <p id="no-saved-projects">保存済みの作品はありません。編集画面の「作品を保存」から保存できます。</p>
+      <p id="no-matching-projects" role="status" hidden>一致する作品がありません。作品名か標識番号を変えてください。</p>
       <div id="past-project-list" class="project-list"></div>
     </section>
     <p id="start-status" class="feedback" role="status"></p>
     <section class="start-guide" aria-labelledby="about-aokan">
-      <h2 id="about-aokan">青看板ジェネレーターとは</h2>
-      <p>青看板ジェネレーター（Aokan Generator）は、日本の道路案内標識をブラウザーで作成できる無料の青看板メーカーです。標識の通称「アオカン」にちなんだ名前で、地名とローマ字を入れ替えたり、白紙から道路や矢印を配置したりできます。</p>
+      <h2 id="about-aokan">あおかん工房とは</h2>
+      <p>あおかん工房は、日本の道路案内標識をブラウザーで作れる無料の青看板ジェネレーターです。標識の通称「アオカン」にちなんだ名前で、地名とローマ字を入れ替えたり、白紙から道路や矢印を配置したりできます。</p>
       <h3>対応する道路案内標識</h3>
       <p>交差点の方面・方向を示す108系、方面と距離を示す106-A、著名地点の114系など、寸法図をもとにしたテンプレートを用意しています。山や峠、トンネル、道の駅の標識も作成できます。</p>
       <h3>北海道の道路案内標識を作る</h3>
@@ -194,14 +225,25 @@
       <h3>基本の使い方とSVG保存</h3>
       <ol>
         <li>「新規作成」でテンプレートか白紙を選びます。</li>
-        <li>プレビューの文字や図形を選び、地名・矢印・路線番号などを編集します。</li>
-        <li>「SVGを保存」を押します。SVGは看板を拡大しても輪郭が滑らかなベクター形式です。</li>
+        <li>板面の文字や図形を選んで編集します。部品を追加するときは、部品を選んで板面をクリックします。道路や矢印は始点から終点までドラッグします。</li>
+        <li>「作品を保存」でこのブラウザーに保存します。画像が必要なときは「書き出し」から、拡大しても輪郭が滑らかなSVGか、サイズを指定できるPNGを選びます。</li>
       </ol>
     </section>
   </main>
   <main class="workspace" id="editor-workspace" tabindex="-1" hidden>
-    <aside class="tools-panel panel" aria-label="ツール">
-      <h2>ツール</h2>
+    <aside class="tools-panel panel" id="tool-palette" aria-label="部品を追加">
+      <div class="palette-head">
+        <h2>部品を追加</h2>
+        <div class="search-field" data-icon="search"><input type="search" id="tool-search" aria-label="部品を検索" placeholder="部品を検索"></div>
+        <nav class="tool-categories" aria-label="部品の分類">
+          <button type="button" data-tool-category="all" aria-pressed="true">すべて</button>
+          <button type="button" data-tool-category="text" aria-pressed="false">文字</button>
+          <button type="button" data-tool-category="road" aria-pressed="false">道路</button>
+          <button type="button" data-tool-category="symbol" aria-pressed="false">標識</button>
+        </nav>
+      </div>
+      <div class="palette-body">
+        <p id="no-tools" role="status" hidden>一致する部品がありません。</p>
       <div class="tool-grid">
         <button id="add-enclosure" class="tool-button" type="button"><span aria-hidden="true">▭</span>地名の囲い</button>
         <button id="add-distance" class="tool-button" type="button"><span aria-hidden="true">km</span>距離表示</button>
@@ -229,7 +271,28 @@
         <button id="add-bridge" class="tool-button" type="button"><span aria-hidden="true">═</span>橋</button>
         <button id="add-roundabout" class="tool-button" type="button"><span aria-hidden="true">◯</span>ラウンドアバウト</button>
       </div>
-      <p id="placement-hint" class="feedback" role="status"></p>
+      </div>
+    </aside>
+    <section class="preview-panel panel" aria-labelledby="preview-title">
+      <header class="canvas-bar">
+        <h2 id="preview-title" class="visually-hidden">看板の編集</h2>
+        <button type="button" id="toggle-tools" data-icon="panelLeft" title="部品パネルの表示切替" aria-label="部品" aria-expanded="true" aria-controls="tool-palette"><span>部品</span></button>
+        <div class="mode-group">
+          <button type="button" id="select-mode" data-icon="pointer" title="図形を選択・ドラッグで移動（V）" aria-label="図形を選択・移動" aria-pressed="true"><span>図形を選択</span></button>
+          <button type="button" id="pan-mode" data-icon="hand" title="キャンバスの表示を移動（H またはスペース＋ドラッグ）" aria-label="画面を移動" aria-pressed="false"><span>画面移動</span></button>
+          <button type="button" id="multi-select-mode" data-icon="multi" title="複数選択（Shift＋クリック）" aria-label="複数選択" aria-pressed="false"><span>複数選択</span></button>
+        </div>
+        <div class="object-actions">
+          <button type="button" id="duplicate-selection" data-icon="copy" title="複製（Ctrl+D）" aria-label="複製" disabled><span>複製</span></button>
+          <button type="button" id="delete-selection" data-icon="trash" title="選択を削除（Delete）" aria-label="削除" disabled><span>削除</span></button>
+        </div>
+        <button type="button" id="toggle-inspector" data-icon="panelRight" title="設定パネルの表示切替" aria-label="設定" aria-expanded="true" aria-controls="properties"><span>設定</span></button>
+      </header>
+      <div class="active-tool" id="active-tool" hidden>
+        <strong id="tool-name"></strong>
+        <span id="placement-hint" role="status"></span>
+        <button id="stop-tool" type="button" title="配置を終了（Esc）">終了</button>
+      </div>
       <div id="draw-draft-controls" hidden>
         <p id="draw-hint">青地に白い線を描き、「確定」で道路に変換します。</p>
         <div class="tool-operations">
@@ -237,38 +300,13 @@
           <button id="cancel-road-draft" class="secondary" type="button">キャンセル</button>
         </div>
       </div>
-      <div class="tool-operations">
-        <button id="multi-select-mode" class="secondary" type="button" aria-pressed="false">複数選択</button>
-        <button id="reset-layout" class="secondary" type="button" disabled>位置をすべて戻す</button>
-        <button id="reset-all" class="secondary" type="button">全レイアウトを初期化</button>
-        <button id="undo-reset" class="secondary" type="button" hidden>リセットを元に戻す</button>
+      <div class="viewport">
+        <div id="stage" class="stage"></div>
+        <p id="pan-hint" role="status" hidden>ドラッグで画面移動 · 図形を動かすには「図形を選択」</p>
       </div>
-      <p id="clipboard-status" role="status"></p>
-      <details class="sources">
-        <summary>寸法と出典</summary>
-        <p>板面寸法は国土交通省の標準例を使用しています。縁線・矢印・路線マーク・文字配置・反射材の色は製作図面と未照合です。</p>
-        <a href="https://www.mlit.go.jp/road/sign/sign/annai/hqa04.htm">国土交通省「案内標識の文字の大きさ」</a>
-        <p><a href="./template-sources.md">テンプレートの寸法記録</a></p>
-      </details>
-    </aside>
-    <section class="preview-panel panel" aria-labelledby="preview-title">
-      <header class="panel-heading">
-        <h2 id="preview-title">プレビュー</h2>
-        <button id="open-reflection" class="secondary" type="button" disabled>3Dプレビュー</button>
-        <span id="sign-code" class="sign-code"></span>
-      </header>
-      <div class="viewport"><div id="stage" class="stage"></div></div>
       <div class="preview-caption">
-        <span id="dimensions"></span>
-        <span id="project-feedback" class="feedback" role="status"></span>
-        <div class="zoom-controls" aria-label="表示倍率">
-          <button id="zoom-out" class="zoom-button" type="button" aria-label="縮小">−</button>
-          <button id="zoom-reset" class="zoom-button zoom-value" type="button" aria-label="表示倍率をリセット">100%</button>
-          <button id="zoom-in" class="zoom-button" type="button" aria-label="拡大">＋</button>
-        </div>
-      </div>
       <details class="reference-panel">
-        <summary>設計図・実写画像を重ねる</summary>
+        <summary>参照画像</summary>
         <div class="reference-options">
         <button id="reference-layout" class="secondary" type="button" hidden>レイアウト図を重ねる</button>
         <a id="reference-layout-sheet" target="_blank" rel="noopener" hidden>寸法入りの図面を開く</a>
@@ -284,227 +322,320 @@
         <p id="reference-status" class="feedback" role="status"></p>
         </div>
       </details>
+
+        <span class="sign-code" id="sign-code"></span>
+        <span id="dimensions"></span>
+
+        <div class="zoom-controls" aria-label="表示倍率">
+          <button id="zoom-out" class="zoom-button" type="button" aria-label="縮小">−</button>
+          <button id="zoom-reset" title="板面を画面に合わせる" class="zoom-button zoom-value" type="button" aria-label="表示倍率をリセット">100%</button>
+          <button id="zoom-in" class="zoom-button" type="button" aria-label="拡大">＋</button>
+        </div>
+      </div>
+      <div class="studio-toast" role="status"><span id="project-feedback"></span><span id="clipboard-status"></span></div>
       <p id="font-status" class="feedback" role="status">書体を読み込んでいます。</p>
     </section>
-    <section class="editor-panel panel" aria-labelledby="editor-title">
+    <section id="properties" class="editor-panel panel" aria-labelledby="editor-title">
       <header class="panel-heading">
-        <h2 id="editor-title">標識を編集</h2>
+        <h2 id="editor-title" class="visually-hidden">標識を編集</h2>
         <div class="editor-pages-nav" id="editor-pages-nav" role="group" aria-label="編集パネル">
           <button type="button" class="secondary" data-editor-page="board" aria-controls="board-controls" aria-pressed="true">板面</button>
-          <button type="button" class="secondary" data-editor-page="item" aria-controls="item-controls" aria-pressed="false">項目</button>
+          <button type="button" class="secondary" data-editor-page="item" aria-controls="item-controls" aria-pressed="false">図形</button>
           <button type="button" class="secondary" data-editor-page="layers" aria-controls="layer-controls" aria-pressed="false">レイヤー</button>
         </div>
       </header>
       <div class="editor-pages">
-      <div class="board-controls" id="board-controls">
-        <div class="field-grid">
-          <label>外枠<select id="frame"></select></label>
-          <label>板面の幅<span class="unit"><input id="board-width" type="number" min="2800" max="10000" step="100"><span>mm</span></span></label>
-          <label>板面の高さ<span class="unit"><input id="board-height" type="number" min="2200" max="10000" step="100"><span>mm</span></span></label>
-          <label>板面の色<select id="board-blue"></select></label>
-          <label id="plate-color-field" hidden>板面の色<input id="plate-color" type="color"></label>
-        </div>
-        <label>英数字の既定書体<select id="latin-font"></select></label>
-        <details id="arial-loader" class="font-loader">
-          <summary>端末の Arial Bold を読み込む</summary>
-          <button id="arial-local" class="secondary" type="button" hidden>端末の Arial Bold を使う</button>
-          <label class="font-file">Arial Bold ファイル<input id="arial-file" type="file" accept=".ttf,.otf"></label>
-          <p id="arial-error" class="feedback" role="status"></p>
-        </details>
-        <div class="text-preset-controls">
-          <label>設計速度別の文字サイズ<select id="text-size-preset" aria-describedby="text-size-example"><option value="" disabled>プリセットを選択</option></select></label>
-          <p id="text-size-example" role="status"></p>
-          <button id="apply-text-size-preset" class="secondary" type="button" disabled>地名に再適用</button>
-        </div>
-        <div class="field-grid" id="arrow-controls">
-          <label>直進矢印の伸縮量<span class="unit"><input id="arrow-straight" type="number" step="10" min="-200"><span>mm</span></span></label>
-          <label>左矢印の伸縮量<span class="unit"><input id="arrow-left" type="number" step="10" min="-200"><span>mm</span></span></label>
-          <label>右矢印の伸縮量<span class="unit"><input id="arrow-right" type="number" step="10" min="-200"><span>mm</span></span></label>
-          <label hidden>斜め右矢印の伸縮量<span class="unit"><input id="arrow-diagonal" type="number" step="10" min="-200"><span>mm</span></span></label>
-        </div>
-      </div>
-      <div class="item-picker" id="item-controls">
-        <label>編集する項目<select id="selection"></select></label>
-        <p id="selection-hint">Shiftを押すか「複数選択」を使って項目を選べます。</p>
-      </div>
-      <section id="multi-inspector" class="position" hidden>
-        <header class="position-heading"><h3 id="multi-title">複数選択</h3><button id="remove-selected" class="secondary" type="button">選択項目を削除</button></header>
-        <p>四隅をドラッグして拡大・縮小。Shiftを押しながらドラッグすると、各図形の中心が固定されます。</p>
-        <button id="join-roads" class="secondary" type="button" aria-expanded="false" aria-controls="join-road-options" hidden>直線を接続</button>
-        <div id="join-road-options" hidden>
-          <label>接続の形<select id="join-road-mode"><option value="sharp">角をつける</option><option value="round">円弧でつなぐ</option></select></label>
-          <label id="join-radius-field" hidden><span>円弧の半径 <output id="join-radius-value" for="join-radius"></output></span><input type="range" id="join-radius" min="1" max="100" step="1"></label>
-          <p id="join-road-status" class="feedback" role="alert"></p>
-          <div class="editor-actions"><button id="apply-road-join" class="primary" type="button">接続を確定</button><button id="cancel-road-join" class="secondary" type="button">キャンセル</button></div>
-        </div>
-      </section>
-      <section class="layer-section" id="layer-controls" aria-labelledby="layers-heading">
-        <div class="position-heading">
-          <h3 id="layers-heading">レイヤー</h3>
-          <div class="layer-actions">
-            <button id="layer-up" class="secondary" type="button" disabled>手前へ</button>
-            <button id="layer-down" class="secondary" type="button" disabled>奥へ</button>
-          </div>
-        </div>
-        <p>上にある項目ほど手前に表示されます。</p>
-        <div id="layers" class="layers" aria-label="レイヤー一覧"></div>
-      </section>
-      <div id="inspector" hidden>
-        <section class="fields" aria-labelledby="item-title">
-          <header class="position-heading">
-            <h3 id="item-title"></h3>
-            <button id="remove" class="secondary" type="button">項目を削除</button>
-          </header>
-          <label id="item-latin-font-field" hidden>この項目の英数字の書体
-            <select id="item-latin-font"><option value="">既定書体を使う</option></select>
-          </label>
-          <div id="text-fields" class="field-grid">
-            <label>地名・テキスト<input id="place" type="text" autocomplete="off"></label>
-            <label>ローマ字<input id="roman" type="text" autocomplete="off" spellcheck="false"></label>
-            <label>日本語とローマ字の行間
-              <span class="unit"><input id="line-gap" type="number" step="0.1" inputmode="decimal"><span>mm</span></span>
+        <div class="board-controls" id="board-controls">
+          <section class="property-card" aria-labelledby="layout-heading">
+            <h3 id="layout-heading">標識とレイアウト</h3>
+            <label class="template-control">標識の種類
+              <select id="template"></select>
             </label>
-            <label>日本語の横幅
-              <span class="unit"><input id="japanese-width" type="number" min="25" max="200" step="1" inputmode="numeric"><span>%</span></span>
+            <label id="landmark-count-control" hidden>文字数
+              <select id="landmark-count"></select>
             </label>
-            <label>ローマ字の横幅
-              <span class="unit"><input id="roman-width" type="number" min="25" max="200" step="1" inputmode="numeric" placeholder="自動" title="空欄にすると自動で幅を調整します"><span>%</span></span>
-              <span id="roman-fit-hint" class="feedback" hidden>日本語の行幅に合わせて表示中</span>
+            <label id="distance-layout-control" hidden>行数と板面幅
+              <select id="distance-layout"></select>
             </label>
-          </div>
-          <label id="single-text-field" hidden>文字<input id="single-text" type="text" autocomplete="off" spellcheck="false"></label>
-          <label id="box-text-field" hidden>テキストボックスの文字<textarea id="box-text" rows="3" autocomplete="off" spellcheck="false"></textarea></label>
-          <label id="letter-spacing-field">日本語の字間
-            <span class="unit"><input id="letter-spacing" type="number" min="-100" max="400" step="1" placeholder="自動"><span>mm</span></span>
-          </label>
-          <details id="text-markup-help" class="font-loader" hidden>
-            <summary>文字の一部だけサイズ・字間を変える</summary>
-            <p><code>&lt;size=60&gt;トンネル&lt;/size&gt;</code> で囲んだ文字を60%に、<code>&lt;spacing=20&gt;中山&lt;/spacing&gt;</code> でその部分の字間を20 mm広げます。負の値で字間を詰められます。</p>
-            <p><code>&lt;width=80%&gt;中山&lt;/width&gt;</code> で横幅を80%、<code>&lt;height=90%&gt;中山&lt;/height&gt;</code> で高さを90%にします。タグは入れ子にでき、倍率は掛け合わせます。</p>
-          </details>
-          <div id="expressway-fields" hidden>
-            <label>編集する部分<select id="expressway-part"><option value="">緑の外枠</option><option value="code">路線番号</option><option value="name">道路名</option><option value="subtitle">英語表記</option></select></label>
+            <label id="landmark-layout-control" hidden>行数と板面寸法
+              <select id="landmark-layout"></select>
+            </label>
+            <label id="direction-layout-control" hidden>設計図・レイアウト
+              <select id="direction-layout"></select>
+            </label>
+          </section>
+          <section class="property-card" aria-labelledby="board-appearance-heading">
+            <h3 id="board-appearance-heading">板面の寸法と外観</h3>
             <div class="field-grid">
-              <label>外枠の幅<span class="unit"><input id="expressway-width" type="number" min="1" step="any" inputmode="decimal"><span>mm</span></span></label>
-              <label>外枠の高さ<span class="unit"><input id="expressway-height" type="number" min="1" step="any" inputmode="decimal"><span>mm</span></span></label>
+              <label>幅<span class="unit"><input id="board-width" type="number" min="2800" max="10000" step="100"><span>mm</span></span></label>
+              <label>高さ<span class="unit"><input id="board-height" type="number" min="2200" max="10000" step="100"><span>mm</span></span></label>
             </div>
-            <div id="expressway-part-fields" class="field-grid" hidden>
-              <label>中心から左右<span class="unit"><input id="expressway-x" type="number" step="any" inputmode="decimal"><span>mm</span></span></label>
-              <label>中心から上下<span class="unit"><input id="expressway-y" type="number" step="any" inputmode="decimal"><span>mm</span></span></label>
-              <label>部分の大きさ<span class="unit"><input id="expressway-size" type="number" min="5" step="any" inputmode="decimal"><span>%</span></span></label>
+            <div class="field-grid">
+              <label>板面の色<select id="board-blue"></select></label>
+              <label id="plate-color-field" hidden>板面の色<input id="plate-color" type="color"></label>
+              <label>外枠<select id="frame"></select></label>
+            </div>
+          </section>
+          <div class="property-card property-disclosures">
+            <details class="property-details">
+              <summary>書体と文字サイズの既定値</summary>
+              <div class="property-detail-body">
+                <label>英数字の既定書体<select id="latin-font"></select></label>
+                <details id="arial-loader" class="font-loader">
+                  <summary>端末の Arial Bold を読み込む</summary>
+                  <button id="arial-local" class="secondary" type="button" hidden>端末の Arial Bold を使う</button>
+                  <label class="font-file">Arial Bold ファイル<input id="arial-file" type="file" accept=".ttf,.otf"></label>
+                  <p id="arial-error" class="feedback" role="status"></p>
+                </details>
+                <div class="text-preset-controls">
+                  <label>設計速度別の文字サイズ<select id="text-size-preset" aria-describedby="text-size-example"><option value="" disabled>プリセットを選択</option></select></label>
+                  <p id="text-size-example" role="status"></p>
+                  <button id="apply-text-size-preset" class="secondary" type="button" disabled>地名に再適用</button>
+                </div>
+              </div>
+            </details>
+            <details id="board-arrow-details" class="property-details">
+              <summary>ひな形の矢印の伸縮</summary>
+              <div class="property-detail-body">
+                <div class="field-grid" id="arrow-controls">
+                  <label>直進<span class="unit"><input id="arrow-straight" type="number" step="10" min="-200"><span>mm</span></span></label>
+                  <label>左<span class="unit"><input id="arrow-left" type="number" step="10" min="-200"><span>mm</span></span></label>
+                  <label>右<span class="unit"><input id="arrow-right" type="number" step="10" min="-200"><span>mm</span></span></label>
+                  <label hidden>斜め右<span class="unit"><input id="arrow-diagonal" type="number" step="10" min="-200"><span>mm</span></span></label>
+                </div>
+              </div>
+            </details>
+            <details class="property-details">
+              <summary>配置を戻す・初期化</summary>
+              <div class="property-detail-body">
+                <button id="reset-layout" class="secondary" type="button" disabled>位置をすべて戻す</button>
+                <button id="reset-all" class="secondary" type="button">全レイアウトを初期化</button>
+                <button id="undo-reset" class="secondary" type="button" hidden>リセットを元に戻す</button>
+              </div>
+            </details>
+            <details class="property-details">
+              <summary>寸法と出典</summary>
+              <div class="property-detail-body"><p>板面寸法は国土交通省の標準例を使用しています。縁線・矢印・路線マーク・文字配置・反射材の色は製作図面と未照合です。</p>
+                <a href="https://www.mlit.go.jp/road/sign/sign/annai/hqa04.htm">国土交通省「案内標識の文字の大きさ」</a>
+                <p><a href="./template-sources.md">テンプレートの寸法記録</a></p></div>
+            </details>
+          </div>
+        </div>
+        <div id="item-controls" class="selection-page">
+          <div class="property-card selection-empty" id="selection-hint">
+            <h3>図形を選択</h3>
+            <p>板面の文字や図形をクリックすると、ここで編集できます。</p>
+          </div>
+          <section id="multi-inspector" class="position" hidden>
+            <header class="position-heading"><h3 id="multi-title">複数選択</h3><button id="remove-selected" class="secondary" type="button">選択項目を削除</button></header>
+            <p>四隅をドラッグして拡大・縮小。Shiftを押しながらドラッグすると、各図形の中心が固定されます。</p>
+            <button id="join-roads" class="secondary" type="button" aria-expanded="false" aria-controls="join-road-options" hidden>直線を接続</button>
+            <div id="join-road-options" hidden>
+              <label>接続の形<select id="join-road-mode"><option value="sharp">角をつける</option><option value="round">円弧でつなぐ</option></select></label>
+              <label id="join-radius-field" hidden><span>円弧の半径 <output id="join-radius-value" for="join-radius"></output></span><input type="range" id="join-radius" min="1" max="100" step="1"></label>
+              <p id="join-road-status" class="feedback" role="alert"></p>
+              <div class="editor-actions"><button id="apply-road-join" class="primary" type="button">接続を確定</button><button id="cancel-road-join" class="secondary" type="button">キャンセル</button></div>
+            </div>
+          </section>
+          <div id="inspector" hidden>
+            <section class="fields" aria-labelledby="item-title">
+              <header class="position-heading">
+                <h3 id="item-title"></h3>
+                <button id="remove" class="secondary" type="button">項目を削除</button>
+              </header>
+              <div id="text-fields" class="field-grid">
+                <label>地名・テキスト<input id="place" type="text" autocomplete="off"></label>
+                <label>ローマ字<input id="roman" type="text" autocomplete="off" spellcheck="false"></label>
+              </div>
+              <label id="single-text-field" hidden>文字<input id="single-text" type="text" autocomplete="off" spellcheck="false"></label>
+              <label id="box-text-field" hidden>テキストボックスの文字<textarea id="box-text" rows="3" autocomplete="off" spellcheck="false"></textarea></label>
+              <div id="expressway-fields" hidden>
+                <label>編集する部分<select id="expressway-part"><option value="">緑の外枠</option><option value="code">路線番号</option><option value="name">道路名</option><option value="subtitle">英語表記</option></select></label>
+                <div class="field-grid">
+                  <label>外枠の幅<span class="unit"><input id="expressway-width" type="number" min="1" step="any" inputmode="decimal"><span>mm</span></span></label>
+                  <label>外枠の高さ<span class="unit"><input id="expressway-height" type="number" min="1" step="any" inputmode="decimal"><span>mm</span></span></label>
+                </div>
+                <div id="expressway-part-fields" class="field-grid" hidden>
+                  <label>中心から左右<span class="unit"><input id="expressway-x" type="number" step="any" inputmode="decimal"><span>mm</span></span></label>
+                  <label>中心から上下<span class="unit"><input id="expressway-y" type="number" step="any" inputmode="decimal"><span>mm</span></span></label>
+                  <label>部分の大きさ<span class="unit"><input id="expressway-size" type="number" min="5" step="any" inputmode="decimal"><span>%</span></span></label>
+                </div>
+              </div>
+              <div id="badge-fields" class="field-grid">
+                <label>道路名<input id="badge-name" type="text" autocomplete="off"></label>
+                <label id="roadname-roman-field" hidden>英語表記<input id="roadname-roman" type="text" autocomplete="off"></label>
+                <label id="roadname-tips-label">札の形
+                  <select id="roadname-tips">
+                    <option value="both">両端がとがる</option>
+                    <option value="left">左端がとがる</option>
+                    <option value="right">右端がとがる</option>
+                  </select>
+                </label>
+                <label id="roadname-margin-label" hidden>平らな側の余白
+                  <span class="unit"><input id="roadname-margin" type="number" min="0" step="0.1" inputmode="decimal"><span>mm</span></span>
+                </label>
+                <label id="badge-code-label">高速道路番号<input id="badge-code" type="text" autocomplete="off"></label>
+                <label id="badge-subtitle-label">英語表記<input id="badge-subtitle" type="text" autocomplete="off"></label>
+              </div>
+              <label id="distance-field">距離表示<input id="distance" type="text" autocomplete="off"></label>
+              <div id="route-fields" class="field-grid">
+                <label>路線種別
+                  <select id="route">
+                    <option value="national">国道</option>
+                    <option value="prefectural">道道</option>
+                  </select>
+                </label>
+                <label>路線番号<input id="number" type="text" inputmode="numeric" autocomplete="off"></label>
+                <label>マークの縁取り
+                  <select id="route-border">
+                    <option value="outer">外周に白線</option>
+                    <option value="inset">青い余白付きの白線</option>
+                    <option value="none">白線なし</option>
+                  </select>
+                </label>
+                <label>マークの寸法
+                  <select id="route-drawing">
+                    <option value="standard">標準</option>
+                    <option value="118-b">118-B</option>
+                    <option value="118-c">118-C</option>
+                  </select>
+                </label>
+                <label>マーク全体の大きさ
+                  <span class="unit"><input id="route-scale" type="number" min="5" step="0.1" inputmode="decimal"><span>%</span></span>
+                </label>
+              </div>
+              <div id="bridge-fields" class="field-grid" hidden>
+                <label>図形の種類<select id="bridge-figure-kind"></select></label>
+                <label>連動する道路線<select id="bridge-road"></select></label>
+                <label>橋の長さ<span class="unit"><input id="bridge-length" type="number" step="0.1" inputmode="decimal"><span>mm</span></span></label>
+                <label>中央の道路幅<span class="unit"><input id="bridge-width" type="number" step="0.1" inputmode="decimal"><span>mm</span></span></label>
+              </div>
+              <label class="size-control"><span id="size-label">大きさ</span>
+                <span class="unit"><input id="item-size" type="number" step="1" inputmode="numeric"><span>%</span></span>
+              </label>
+              <label id="width-control" class="size-control">全体の横幅
+                <span class="unit"><input id="text-width" type="number" min="25" max="200" step="1" inputmode="numeric"><span>%</span></span>
+              </label>
+              <div id="text-box-fields" class="field-grid" hidden>
+                <label id="text-box-auto-fit-label" hidden><span><input id="text-box-auto-fit" type="checkbox" checked> 文字に合わせて枠を広げる</span></label>
+                <label><span id="text-box-width-label">枠の最小幅</span><span class="unit"><input id="text-box-width" type="number" min="1" step="any" inputmode="decimal"><span>mm</span></span></label>
+                <label><span id="text-box-height-label">枠の最小高さ</span><span class="unit"><input id="text-box-height" type="number" min="1" step="any" inputmode="decimal"><span>mm</span></span></label>
+              </div>
+              <details class="property-details box-style-details">
+                <summary>余白・色・罫線</summary>
+                <div class="property-detail-body field-grid">
+                  <label>左右の余白<span class="unit"><input id="text-box-padding-x" type="number" min="0" step="any" inputmode="decimal"><span>mm</span></span></label>
+                  <label>上下の余白<span class="unit"><input id="text-box-padding-y" type="number" min="0" step="any" inputmode="decimal"><span>mm</span></span></label>
+                  <label>背景<select id="text-box-fill-mode"><option value="board">板面と同じ色</option><option value="custom">指定色</option><option value="transparent">透明</option></select></label>
+                  <label>背景色<input id="text-box-fill-color" type="color"></label>
+                  <label>文字色<input id="text-box-text-color" type="color"></label>
+                  <label>枠の色<input id="text-box-border-color" type="color"></label>
+                  <label>枠の太さ<span class="unit"><input id="text-box-border-width" type="number" min="0" step="any" inputmode="decimal"><span>mm</span></span></label>
+                  <label>外枠の色<input id="text-box-outer-color" type="color"></label>
+                  <label>外枠の太さ<span class="unit"><input id="text-box-outer-width" type="number" min="0" step="any" inputmode="decimal"><span>mm</span></span></label>
+                  <label>外枠までの間隔<span class="unit"><input id="text-box-outer-gap" type="number" min="0" step="any" inputmode="decimal"><span>mm</span></span></label>
+                </div>
+              </details>
+              <details class="property-details typography-details">
+                <summary>書体・字間・行間</summary>
+                <div class="property-detail-body field-grid">
+                  <label id="item-latin-font-field" hidden>この項目の英数字の書体
+                    <select id="item-latin-font"><option value="">既定書体を使う</option></select>
+                  </label>
+                  <label id="letter-spacing-field">日本語の字間
+                    <span class="unit"><input id="letter-spacing" type="number" min="-100" max="400" step="1" placeholder="自動"><span>mm</span></span>
+                  </label>
+                  <label>日本語とローマ字の行間
+                    <span class="unit"><input id="line-gap" type="number" step="0.1" inputmode="decimal"><span>mm</span></span>
+                  </label>
+                  <label>日本語の横幅
+                    <span class="unit"><input id="japanese-width" type="number" min="25" max="200" step="1" inputmode="numeric"><span>%</span></span>
+                  </label>
+                  <label>ローマ字の横幅
+                    <span class="unit"><input id="roman-width" type="number" min="25" max="200" step="1" inputmode="numeric" placeholder="自動" title="空欄にすると自動で幅を調整します"><span>%</span></span>
+                    <span id="roman-fit-hint" class="feedback" hidden>日本語の行幅に合わせて表示中</span>
+                  </label>
+                </div>
+              </details>
+              <details id="text-markup-help" class="font-loader" hidden>
+                <summary>文字の一部だけサイズ・字間を変える</summary>
+                <p><code>&lt;size=60&gt;トンネル&lt;/size&gt;</code> で囲んだ文字を60%に、<code>&lt;spacing=20&gt;中山&lt;/spacing&gt;</code> でその部分の字間を20 mm広げます。負の値で字間を詰められます。</p>
+                <p><code>&lt;width=80%&gt;中山&lt;/width&gt;</code> で横幅を80%、<code>&lt;height=90%&gt;中山&lt;/height&gt;</code> で高さを90%にします。タグは入れ子にでき、倍率は掛け合わせます。</p>
+              </details>
+              <p id="selection-status" role="status" class="feedback"></p>
+            </section>
+            <details class="position property-details">
+              <summary>位置を数値で調整</summary>
+              <div class="property-detail-body">
+                <div class="field-grid">
+                  <label>水平<span class="unit"><input id="offset-x" type="number" step="1"><span>mm</span></span></label>
+                  <label>垂直<span class="unit"><input id="offset-y" type="number" step="1"><span>mm</span></span></label>
+                </div>
+                <button id="reset" type="button" class="secondary">位置を戻す</button>
+              </div>
+            </details>
+          </div>
+          <section id="arrow-inspector" class="position" hidden>
+            <header class="position-heading"><h3 id="arrow-title">矢印</h3><button id="arrow-reset" class="secondary" type="button">矢印を戻す</button></header>
+            <label hidden>図形の種類<select id="arrow-figure-kind"></select></label>
+            <label id="road-width-field">道路線の幅<span class="unit"><input id="road-width" type="number" min="20" max="600" step="1"><span>mm</span></span></label>
+            <div id="arrowhead-fields" class="field-grid" hidden>
+              <label>矢じりの長さ<span class="unit"><input id="arrowhead-length" type="number" min="1" step="any"><span>%</span></span></label>
+              <label>矢じりの張り出し<span class="unit"><input id="arrowhead-width" type="number" min="0" step="any"><span>%</span></span></label>
+            </div>
+            <label id="overpass-rim-field" hidden>青い縁の幅<span class="unit"><input id="overpass-rim" type="number" min="0" step="any"><span>mm</span></span></label>
+            <label id="road-arrows-field" hidden>矢印の位置
+              <select id="road-arrows">
+                <option value="none">なし</option>
+                <option value="start">始点だけ</option>
+                <option value="end">終点だけ</option>
+                <option value="both">両端</option>
+              </select>
+            </label>
+            <div class="field-grid">
+              <label>拡大率<span class="unit"><input id="arrow-size" type="number" step="0.1" min="25"><span>%</span></span></label>
+              <label><span id="arrow-head-label">終点側の伸縮</span><span class="unit"><input id="arrow-head" type="number" step="10" min="-200"><span>mm</span></span></label>
+              <label><span id="arrow-tail-label">始点側の伸縮</span><span class="unit"><input id="arrow-tail" type="number" step="10" min="-600"><span>mm</span></span></label>
+            </div>
+            <details class="property-details">
+              <summary>位置・回転を数値で調整</summary>
+              <div class="property-detail-body field-grid">
+                <label>水平移動<span class="unit"><input id="arrow-x" type="number" step="1"><span>mm</span></span></label>
+                <label>垂直移動<span class="unit"><input id="arrow-y" type="number" step="1"><span>mm</span></span></label>
+                <label>回転角度<span class="unit"><input id="arrow-angle" type="number" step="any"><span>°</span></span></label>
+              </div>
+            </details>
+            <button id="remove-arrow" class="secondary" type="button">矢印を削除</button>
+          </section>
+          <details class="property-card property-details item-picker">
+            <summary>一覧から図形を選択</summary>
+            <div class="property-detail-body">
+              <label class="visually-hidden" for="selection">図形を選択</label>
+              <select id="selection"></select>
+            </div>
+          </details>
+        </div>
+        <section class="layer-section" id="layer-controls" aria-labelledby="layers-heading">
+          <div class="position-heading">
+            <h3 id="layers-heading">レイヤー</h3>
+            <div class="layer-actions">
+              <button id="layer-up" class="secondary" type="button" disabled>手前へ</button>
+              <button id="layer-down" class="secondary" type="button" disabled>奥へ</button>
             </div>
           </div>
-          <div id="text-box-fields" class="field-grid" hidden>
-            <label><span id="text-box-width-label">枠の最小幅</span><span class="unit"><input id="text-box-width" type="number" min="1" step="any" inputmode="decimal"><span>mm</span></span></label>
-            <label><span id="text-box-height-label">枠の最小高さ</span><span class="unit"><input id="text-box-height" type="number" min="1" step="any" inputmode="decimal"><span>mm</span></span></label>
-            <label>左右の余白<span class="unit"><input id="text-box-padding-x" type="number" min="0" step="any" inputmode="decimal"><span>mm</span></span></label>
-            <label>上下の余白<span class="unit"><input id="text-box-padding-y" type="number" min="0" step="any" inputmode="decimal"><span>mm</span></span></label>
-            <label>背景<select id="text-box-fill-mode"><option value="board">板面と同じ色</option><option value="custom">指定色</option><option value="transparent">透明</option></select></label>
-            <label>背景色<input id="text-box-fill-color" type="color"></label>
-            <label>文字色<input id="text-box-text-color" type="color"></label>
-            <label>枠の色<input id="text-box-border-color" type="color"></label>
-            <label>枠の太さ<span class="unit"><input id="text-box-border-width" type="number" min="0" step="any" inputmode="decimal"><span>mm</span></span></label>
-            <label>外枠の色<input id="text-box-outer-color" type="color"></label>
-            <label>外枠の太さ<span class="unit"><input id="text-box-outer-width" type="number" min="0" step="any" inputmode="decimal"><span>mm</span></span></label>
-            <label>外枠までの間隔<span class="unit"><input id="text-box-outer-gap" type="number" min="0" step="any" inputmode="decimal"><span>mm</span></span></label>
-          </div>
-          <div id="badge-fields" class="field-grid">
-            <label>道路名<input id="badge-name" type="text" autocomplete="off"></label>
-            <label id="roadname-roman-field" hidden>英語表記<input id="roadname-roman" type="text" autocomplete="off"></label>
-            <label id="roadname-tips-label">札の形
-              <select id="roadname-tips">
-                <option value="both">両端がとがる</option>
-                <option value="left">左端がとがる</option>
-                <option value="right">右端がとがる</option>
-              </select>
-            </label>
-            <label id="roadname-margin-label" hidden>平らな側の余白
-              <span class="unit"><input id="roadname-margin" type="number" min="0" step="0.1" inputmode="decimal"><span>mm</span></span>
-            </label>
-            <label id="badge-code-label">高速道路番号<input id="badge-code" type="text" autocomplete="off"></label>
-            <label id="badge-subtitle-label">英語表記<input id="badge-subtitle" type="text" autocomplete="off"></label>
-          </div>
-          <label id="distance-field">距離表示<input id="distance" type="text" autocomplete="off"></label>
-          <div id="route-fields" class="field-grid">
-            <label>路線種別
-              <select id="route">
-                <option value="national">国道</option>
-                <option value="prefectural">道道</option>
-              </select>
-            </label>
-            <label>路線番号<input id="number" type="text" inputmode="numeric" autocomplete="off"></label>
-            <label>マークの縁取り
-              <select id="route-border">
-                <option value="outer">外周に白線</option>
-                <option value="inset">青い余白付きの白線</option>
-                <option value="none">白線なし</option>
-              </select>
-            </label>
-            <label>マークの寸法
-              <select id="route-drawing">
-                <option value="standard">標準</option>
-                <option value="118-b">118-B</option>
-                <option value="118-c">118-C</option>
-              </select>
-            </label>
-            <label>マーク全体の大きさ
-              <span class="unit"><input id="route-scale" type="number" min="5" step="0.1" inputmode="decimal"><span>%</span></span>
-            </label>
-          </div>
-          <div id="bridge-fields" class="field-grid" hidden>
-            <label>図形の種類<select id="bridge-figure-kind"></select></label>
-            <label>連動する道路線<select id="bridge-road"></select></label>
-            <label>橋の長さ<span class="unit"><input id="bridge-length" type="number" step="0.1" inputmode="decimal"><span>mm</span></span></label>
-            <label>中央の道路幅<span class="unit"><input id="bridge-width" type="number" step="0.1" inputmode="decimal"><span>mm</span></span></label>
-          </div>
-          <label class="size-control"><span id="size-label">大きさ</span>
-            <span class="unit"><input id="item-size" type="number" step="1" inputmode="numeric"><span>%</span></span>
-          </label>
-          <label id="width-control" class="size-control">全体の横幅
-            <span class="unit"><input id="text-width" type="number" min="25" max="200" step="1" inputmode="numeric"><span>%</span></span>
-          </label>
-          <p id="selection-status" role="status" class="feedback"></p>
+          <p>上にある項目ほど手前に表示されます。</p>
+          <p id="layers-empty" class="property-card" hidden>部品を配置すると、ここに表示されます。</p>
+          <div id="layers" class="layers" aria-label="レイヤー一覧"></div>
         </section>
-        <section class="position">
-          <header class="position-heading">
-            <h3>位置（基準からの移動量）</h3>
-            <button id="reset" type="button" class="secondary">位置を戻す</button>
-          </header>
-          <div class="field-grid">
-            <label>水平<span class="unit"><input id="offset-x" type="number" step="1"><span>mm</span></span></label>
-            <label>垂直<span class="unit"><input id="offset-y" type="number" step="1"><span>mm</span></span></label>
-          </div>
-        </section>
-      </div>
-      <section id="arrow-inspector" class="position" hidden>
-        <label hidden>図形の種類<select id="arrow-figure-kind"></select></label>
-        <header class="position-heading"><h3 id="arrow-title">矢印</h3><button id="arrow-reset" class="secondary" type="button">矢印を戻す</button></header>
-        <div class="field-grid">
-          <label>水平移動<span class="unit"><input id="arrow-x" type="number" step="1"><span>mm</span></span></label>
-          <label>垂直移動<span class="unit"><input id="arrow-y" type="number" step="1"><span>mm</span></span></label>
-          <label>回転角度<span class="unit"><input id="arrow-angle" type="number" step="any"><span>°</span></span></label>
-          <label>拡大率<span class="unit"><input id="arrow-size" type="number" step="0.1" min="25"><span>%</span></span></label>
-          <label><span id="arrow-head-label">終点側の伸縮</span><span class="unit"><input id="arrow-head" type="number" step="10" min="-200"><span>mm</span></span></label>
-          <label><span id="arrow-tail-label">始点側の伸縮</span><span class="unit"><input id="arrow-tail" type="number" step="10" min="-600"><span>mm</span></span></label>
-        </div>
-        <label id="road-width-field">道路線の幅<span class="unit"><input id="road-width" type="number" min="20" max="600" step="1"><span>mm</span></span></label>
-        <div id="arrowhead-fields" class="field-grid" hidden>
-          <label>矢じりの長さ<span class="unit"><input id="arrowhead-length" type="number" min="1" step="any"><span>%</span></span></label>
-          <label>矢じりの張り出し<span class="unit"><input id="arrowhead-width" type="number" min="0" step="any"><span>%</span></span></label>
-        </div>
-        <label id="overpass-rim-field" hidden>青い縁の幅<span class="unit"><input id="overpass-rim" type="number" min="0" step="any"><span>mm</span></span></label>
-        <label id="road-arrows-field" hidden>矢印の位置
-          <select id="road-arrows">
-            <option value="none">なし</option>
-            <option value="start">始点だけ</option>
-            <option value="end">終点だけ</option>
-            <option value="both">両端</option>
-          </select>
-        </label>
-        <button id="remove-arrow" class="secondary" type="button">矢印を削除</button>
-      </section>
       </div>
     </section>
+    <nav class="mobile-nav" aria-label="編集メニュー">
+      <button type="button" data-dock="tools" data-icon="plus">部品</button>
+      <button type="button" data-dock="item" data-icon="sliders">編集</button>
+      <button type="button" data-dock="layers" data-icon="layers">レイヤー</button>
+      <button type="button" data-dock="board" data-icon="board">板面</button>
+      <button type="button" data-dock="none" data-icon="expand">全体表示</button>
+    </nav>
   </main>
   <dialog id="save-project-dialog" class="project-dialog" aria-labelledby="save-project-title">
     <form id="save-project-form">
