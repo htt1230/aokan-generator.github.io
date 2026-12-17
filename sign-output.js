@@ -193,7 +193,7 @@ function galvanizedSheet(width, height) {
   return sheet;
 }
 
-function buildSteelBack(board, bitmap, plate) {
+export function buildSteelBack(board, bitmap, plate) {
   const { width, height } = bitmap;
   const clip = plateOutline(plate).map(([x, y]) => `${100 * x / plate.width}% ${100 * y / plate.height}%`).join(",");
   const sheet = galvanizedSheet(width, height);
@@ -261,6 +261,16 @@ function buildSteelBack(board, bitmap, plate) {
   return { sheet, highlight };
 }
 
+export function lightSteelBack({ sheet, highlight }, pitch, yaw, light, gloss) {
+  const incidence = Math.max(0, -Math.cos(pitch * Math.PI / 180) * Math.cos(yaw * Math.PI / 180));
+  const brightness = 0.62 + (light ? 0.37 : 0.14) * incidence;
+  const intensity = gloss * (light ? 0.72 : 0.23) * (0.45 + incidence * 0.55);
+  const x = 50 + Math.sin(yaw * Math.PI / 180) * 58, y = 48 + pitch * 0.9;
+  sheet.style.filter = `brightness(${brightness})`;
+  highlight.style.background = `radial-gradient(ellipse at ${x}% ${y}%,
+    rgb(226 239 250 / ${intensity}) 0%, rgb(194 216 231 / ${intensity * 0.35}) 23%, transparent 62%)`;
+}
+
 // Phase-shifted channels approximate dispersion along the prism rows.
 const spectrum = new Float32Array(3 * 256);
 for (let k = 0; k < spectrum.length; k++) {
@@ -319,20 +329,27 @@ export function createReflectiveFace(canvas, bitmap, w, h, lightweight = false) 
 function setupReflection(get) {
   const dialog = get("reflection-dialog"), stage = get("reflection-stage"), face = get("reflection-face");
   const board = get("reflection-board");
+  const scene = get("reflection-scene"), input = get("reflection-input");
   const light = get("reflection-light"), status = get("reflection-status");
   const qualityButton = get("reflection-quality"), lightweightButton = get("reflection-lightweight");
   const frontGloss = get("reflection-front-gloss"), backGloss = get("reflection-back-gloss");
-  let pitch = 0, yaw = 0, drag, drawFace, frame;
+  let pitch = 0, yaw = 0, drag, drawFace, frame, lightingTimer;
   let generation = 0;
   let ratio = 1;
   let backLayers, bitmap, plate;
   let zoom = 1, lightweight = false;
 
+  function updatePerspective(width) {
+    const height = width / ratio;
+    const nearEdgeRoom = zoom * Math.hypot(width, height) * 0.72;
+    scene.style.perspective = `${Math.max(1000, width * 1.8, height * 1.8, nearEdgeRoom)}px`;
+  }
+
   function resizeFace() {
     const width = Math.min(stage.clientWidth * 0.76, stage.clientHeight * 0.74 * ratio);
     board.style.width = `${width}px`;
     board.style.height = `${width / ratio}px`;
-    stage.style.perspective = `${Math.max(1000, width * 1.8, width / ratio * 1.8)}px`;
+    updatePerspective(width);
     if (bitmap && plate && width > 0) {
       const depth = buildMetalEdge(board, plate, width);
       board.style.setProperty("--plate-back-z", `${-depth}px`);
@@ -345,21 +362,20 @@ function setupReflection(get) {
   function draw() {
     frame = undefined;
     board.style.transform = `scale(${zoom}) rotateX(${pitch}deg) rotateY(${yaw}deg)`;
+  }
+
+  function drawLighting() {
+    lightingTimer = undefined;
+    if (drag && zoom >= 2) return;
     if (backLayers) {
-      const incidence = Math.max(0, -Math.cos(pitch * Math.PI / 180) * Math.cos(yaw * Math.PI / 180));
-      const brightness = 0.62 + (light.checked ? 0.37 : 0.14) * incidence;
-      const gloss = backGloss.valueAsNumber / 100;
-      const intensity = gloss * (light.checked ? 0.72 : 0.23) * (0.45 + incidence * 0.55);
-      const x = 50 + Math.sin(yaw * Math.PI / 180) * 58, y = 48 + pitch * 0.9;
-      backLayers.sheet.style.filter = `brightness(${brightness})`;
-      backLayers.highlight.style.background = `radial-gradient(ellipse at ${x}% ${y}%,
-        rgb(226 239 250 / ${intensity}) 0%, rgb(194 216 231 / ${intensity * 0.35}) 23%, transparent 62%)`;
+      lightSteelBack(backLayers, pitch, yaw, light.checked, backGloss.valueAsNumber / 100);
     }
     drawFace?.(pitch, yaw, light.checked, frontGloss.valueAsNumber / 50);
   }
 
-  function update() {
+  function update(updateLighting = true) {
     frame ??= requestAnimationFrame(draw);
+    if (updateLighting && (!drag || zoom < 2)) lightingTimer ??= setTimeout(drawLighting, 1000 / 30);
   }
 
   function tilt(x, y) {
@@ -420,6 +436,8 @@ function setupReflection(get) {
   dialog.addEventListener("close", () => {
     generation++;
     drag = undefined;
+    clearTimeout(lightingTimer);
+    lightingTimer = undefined;
     drawFace = null;
     backLayers = bitmap = plate = null;
     board.replaceChildren(face);
@@ -429,20 +447,35 @@ function setupReflection(get) {
   backGloss.addEventListener("input", update);
   get("reflection-back").addEventListener("click", () => tilt(0, 180));
   get("reflection-reset").addEventListener("click", () => tilt(0, 0));
-  stage.addEventListener("pointerdown", event => {
-    if (event.button !== 0 || drag) return;
-    stage.setPointerCapture(event.pointerId);
-    drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, pitch, yaw };
+  input.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    event.preventDefault();
+    stage.focus({ preventScroll: true });
+    input.setPointerCapture(event.pointerId);
+    drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY };
   });
-  stage.addEventListener("pointermove", event => {
+  input.addEventListener("pointermove", event => {
     if (drag?.pointer === event.pointerId) {
-      tilt(drag.pitch - (event.clientY - drag.y) * 0.35, drag.yaw + (event.clientX - drag.x) * 0.35);
+      const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+      drag.x = event.clientX;
+      drag.y = event.clientY;
+      tilt(pitch - dy * 0.35, yaw + dx * 0.35);
     }
   });
-  stage.addEventListener("lostpointercapture", () => { drag = undefined; });
-  function changeZoom(factor) {
-    zoom = Math.max(0.45, Math.min(3, zoom * factor));
+  function endDrag(event) {
+    if (drag?.pointer !== event.pointerId) return;
+    drag = undefined;
     update();
+  }
+  input.addEventListener("pointerup", endDrag);
+  input.addEventListener("pointercancel", endDrag);
+  input.addEventListener("lostpointercapture", endDrag);
+  function changeZoom(factor) {
+    const next = Math.max(0.45, Math.min(3, zoom * factor));
+    if (next === zoom) return;
+    zoom = next;
+    updatePerspective(board.clientWidth);
+    update(false);
   }
   stage.addEventListener("wheel", event => {
     event.preventDefault();

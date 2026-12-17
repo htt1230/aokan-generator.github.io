@@ -1,4 +1,4 @@
-import { createReflectiveFace, rasterize } from "./sign-output.js";
+import { buildSteelBack, lightSteelBack } from "./sign-output.js";
 
 const get = id => document.getElementById(id);
 const icons = {
@@ -97,11 +97,49 @@ function filterList(input, buttons, entries, empty, key, after) {
   update();
 }
 
-export function setupLibrary(createShowcaseSvg) {
+export function setupLibrary(showcaseTemplates, createShowcaseSvg) {
   for (const node of document.querySelectorAll("[data-icon]")) node.prepend(icon(node.dataset.icon));
   const showcase = get("showcase");
   const startScreen = get("start-screen");
   const heading = get("start-title");
+  const desktop = matchMedia("(min-width: 781px)");
+  const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
+  const newProjectTab = get("new-project-tab");
+  const savedProjectTab = get("saved-project-tab");
+  let libraryScrollFrame;
+  showcase.querySelector('a[href="#start-title"]').addEventListener("click", event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    cancelAnimationFrame(libraryScrollFrame);
+    libraryScrollFrame = undefined;
+    heading.focus({ preventScroll: true });
+    const from = startScreen.scrollTop;
+    const distance = heading.getBoundingClientRect().top - startScreen.getBoundingClientRect().top - 16;
+    const to = Math.max(0, Math.min(from + distance, startScreen.scrollHeight - startScreen.clientHeight));
+    if (motionPreference.matches) {
+      startScreen.scrollTop = to;
+      syncShowcaseMotion();
+      return;
+    }
+    let startedAt;
+    let lastTop = from;
+    function scrollToLibrary(time) {
+      libraryScrollFrame = undefined;
+      if (showcase.hidden || startScreen.hidden || Math.abs(startScreen.scrollTop - lastTop) > 1) {
+        syncShowcaseMotion();
+        return;
+      }
+      startedAt ??= time;
+      const progress = Math.min(1, (time - startedAt) / 650);
+      const eased = progress ** 2 * (3 - 2 * progress);
+      startScreen.scrollTop = from + (to - from) * eased;
+      lastTop = startScreen.scrollTop;
+      if (progress < 1) libraryScrollFrame = requestAnimationFrame(scrollToLibrary);
+      else syncShowcaseMotion();
+    }
+    libraryScrollFrame = requestAnimationFrame(scrollToLibrary);
+    syncShowcaseMotion();
+  });
   const pageStyle = document.documentElement.style;
   let backgroundFrame;
   function updateBackground() {
@@ -109,6 +147,11 @@ export function setupLibrary(createShowcaseSvg) {
     if (startScreen.hidden || showcase.hidden) return;
     const scroll = startScreen.scrollTop;
     const headingTop = heading.getBoundingClientRect().top - startScreen.getBoundingClientRect().top + scroll;
+    const libraryInView = headingTop - scroll < startScreen.clientHeight - 24;
+    startScreen.classList.toggle("library-in-view", libraryInView);
+    if (newProjectTab.getAttribute("aria-selected") === "true") {
+      savedProjectTab.tabIndex = desktop.matches && !libraryInView ? 0 : -1;
+    }
     const fadeEnd = Math.max(1, headingTop - startScreen.clientHeight * 0.76);
     const progress = Math.max(0, Math.min(1, scroll / fadeEnd));
     const color = [12, 33, 61].map(channel => Math.round(channel + (255 - channel) * progress));
@@ -124,83 +167,153 @@ export function setupLibrary(createShowcaseSvg) {
     backgroundFrame ??= requestAnimationFrame(updateBackground);
   }
   startScreen.addEventListener("scroll", scheduleBackgroundUpdate, { passive: true });
+  desktop.addEventListener("change", scheduleBackgroundUpdate);
   const backgroundLayout = new ResizeObserver(scheduleBackgroundUpdate);
   backgroundLayout.observe(startScreen);
   backgroundLayout.observe(showcase);
   updateBackground();
   const plate = get("showcase-plate");
   const scene = showcase.querySelector(".showcase-scene");
-  const surface = get("showcase-surface");
-  const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
-  let drawSurface, surfaceFrame, surfaceLoading;
-  let lastDraw = -Infinity;
+  const artwork = get("showcase-art");
+  const spin = get("showcase-spin");
+  let backLayers;
+  const frontDuration = 3700;
+  const backDuration = 2100;
+  const frontEase = frontDuration / backDuration - 1;
+  const startProgress = 0.27;
+  const frontTravel = progress => progress + frontEase * Math.sin(2 * Math.PI * progress) / (2 * Math.PI);
+  const startYaw = 180 * frontTravel(startProgress) - 90;
+  const signs = new Map();
+  let selected = showcaseTemplates[0];
+  let frame, previousTime, surfaceLoading;
+  let elapsed = frontDuration * startProgress;
+  let backFacing = false;
+  let lastBackDraw = -Infinity;
   let inView = false;
-  let swaying = false;
-  let swayQueued = false;
-  const yawOf = style => parseFloat(style.rotate.split(" ").at(-1));
-  function updateSurface(time) {
-    surfaceFrame = undefined;
-    if (!inView || !drawSurface) return;
-    const moving = !motionPreference.matches || swaying;
-    if (!moving || time - lastDraw >= 1000 / 36) {
-      const style = getComputedStyle(plate);
-      const normal = new DOMMatrixReadOnly(style.transform);
-      const pitch = -Math.asin(normal.m32) * 180 / Math.PI;
-      drawSurface(pitch, yawOf(style));
-      surface.hidden = false;
-      lastDraw = time;
-    }
-    if (moving) surfaceFrame = requestAnimationFrame(updateSurface);
-  }
-  async function loadSurface() {
-    const svg = await createShowcaseSvg();
-    const { width, height } = svg.viewBox.baseVal;
-    const w = 800, h = Math.round(w * height / width);
-    const bitmap = document.createElement("canvas");
-    await rasterize(svg, bitmap, w, h);
-    drawSurface = createReflectiveFace(surface, bitmap, w, h);
-    syncShowcaseMotion();
-  }
-  function syncShowcaseMotion() {
-    showcase.classList.toggle("is-rotating", inView && !motionPreference.matches && !swaying);
-    if (inView && drawSurface) surfaceFrame ??= requestAnimationFrame(updateSurface);
-  }
-  async function swayPlate() {
-    if (swaying) {
-      swayQueued = true;
+  let modelReady = false;
+  let spinRequested = false;
+  let playbackRate = 1;
+  const pitch = -Math.asin(new DOMMatrixReadOnly(getComputedStyle(plate).transform).m32) * 180 / Math.PI;
+
+  function showSurface(yaw, time) {
+    const angle = yaw + (backFacing ? 180 : 0);
+    plate.style.rotate = `y ${angle}deg`;
+    if (backFacing) {
+      if (backLayers && Math.abs(yaw) < 70 && time - lastBackDraw >= 100) {
+        lightSteelBack(backLayers, pitch, angle, true, 0.28);
+        lastBackDraw = time;
+      }
       return;
     }
-    swaying = true;
-    syncShowcaseMotion();
-    const angle = yawOf(getComputedStyle(plate));
-    const oppositeAngle = angle < 0 ? 20 : -20;
-    const keyframes = [angle, oppositeAngle, angle].map(yaw => ({
-      rotate: `y ${yaw}deg`,
-      easing: "ease-in-out",
-    }));
-    try {
-      await plate.animate(keyframes, 1400).finished;
-    } finally {
-      swaying = false;
-      if (swayQueued && inView) {
-        swayQueued = false;
-        void swayPlate();
-      } else {
-        swayQueued = false;
-        syncShowcaseMotion();
+    const sign = signs.get(selected);
+    if (sign && artwork.firstElementChild !== sign.svg) {
+      scene.style.setProperty("--showcase-board-ratio", sign.ratio);
+      artwork.replaceChildren(sign.svg);
+    }
+    const incidence = Math.hypot(pitch + 3, yaw - 2);
+    const returnLight = 0.12 + 0.88 * Math.exp(-Math.pow(incidence / 54, 1.7));
+    plate.style.setProperty("--showcase-light-x", `${52 - yaw * 0.58}%`);
+    plate.style.setProperty("--showcase-light-y", `${48 + pitch * 1.25}%`);
+    plate.style.setProperty("--showcase-reflection", returnLight);
+  }
+
+  function pickNextSign() {
+    const choices = [...signs.keys()].filter(id => id !== selected);
+    if (!choices.length) return;
+    selected = choices[Math.floor(Math.random() * choices.length)];
+    plate.dataset.template = selected;
+  }
+
+  function updateSurface(time) {
+    frame = undefined;
+    const delta = previousTime === undefined ? 0 : Math.min(time - previousTime, 200);
+    previousTime = time;
+    const targetRate = spinRequested ? 1.5 : 1;
+    playbackRate += (targetRate - playbackRate) * (1 - Math.exp(-delta / 350));
+    elapsed += delta * playbackRate;
+    const duration = backFacing ? backDuration : frontDuration;
+    if (elapsed >= duration) {
+      elapsed -= duration;
+      backFacing = !backFacing;
+      // Keep the same artwork on both halves of a full turn.
+      if (!backFacing) {
+        pickNextSign();
+        spinRequested = false;
       }
     }
+    const progress = elapsed / (backFacing ? backDuration : frontDuration);
+    // Match the front curve's speed at both edges to the steady rear speed.
+    const travel = backFacing ? progress : frontTravel(progress);
+    const yaw = 180 * travel - 90;
+    showSurface(yaw, time);
+    frame = requestAnimationFrame(updateSurface);
   }
-  get("showcase-spin").addEventListener("click", swayPlate);
+
+  async function loadSign(id) {
+    const svg = await createShowcaseSvg(id);
+    const { width, height } = svg.viewBox.baseVal;
+    const ratio = width / height;
+    if (!backLayers) {
+      // The showcase signs use the same rectangular plate, so keep one back mounted.
+      const rear = document.createElement("div");
+      rear.className = "showcase-back";
+      const mask = document.createElement("canvas");
+      mask.height = 420;
+      mask.width = Math.round(mask.height * ratio);
+      mask.getContext("2d").fillRect(0, 0, mask.width, mask.height);
+      backLayers = buildSteelBack(rear, mask, { width, height });
+      lightSteelBack(backLayers, pitch, 180, true, 0.28);
+      plate.append(rear);
+    }
+    signs.set(id, { ratio, svg });
+  }
+
+  async function prepareShowcase() {
+    await Promise.allSettled(showcaseTemplates.map(loadSign));
+    modelReady = Boolean(backLayers && signs.size);
+    if (!signs.has(selected) && signs.size) {
+      selected = signs.keys().next().value;
+      plate.dataset.template = selected;
+    }
+    if (!signs.size) await artwork.querySelector("img")?.decode().catch(() => {});
+    showSurface(startYaw, performance.now());
+    scene.classList.remove("is-loading");
+    spin.disabled = !modelReady;
+    syncShowcaseMotion();
+  }
+
+  function syncShowcaseMotion() {
+    if (modelReady && inView && libraryScrollFrame === undefined && !motionPreference.matches) {
+      frame ??= requestAnimationFrame(updateSurface);
+      return;
+    }
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    frame = previousTime = undefined;
+    if (motionPreference.matches) {
+      elapsed = frontDuration * startProgress;
+      backFacing = false;
+      spinRequested = false;
+      playbackRate = 1;
+      showSurface(startYaw, performance.now());
+    }
+  }
+
+  spin.addEventListener("click", () => {
+    if (motionPreference.matches) {
+      pickNextSign();
+      showSurface(startYaw, performance.now());
+    } else {
+      spinRequested = true;
+    }
+  });
   motionPreference.addEventListener("change", syncShowcaseMotion);
   const fadeThreshold = 0.18;
   new IntersectionObserver(([entry]) => {
-    inView = entry.isIntersecting;
-    scene.classList.toggle("is-faded", entry.intersectionRatio < fadeThreshold);
-    if (inView) surfaceLoading ??= loadSurface().catch(() => {});
+    inView = entry.intersectionRatio >= fadeThreshold;
+    scene.classList.toggle("is-faded", !inView);
+    if (inView) surfaceLoading ??= prepareShowcase();
     syncShowcaseMotion();
   }, { root: startScreen, threshold: [0, fadeThreshold] }).observe(scene);
-  syncShowcaseMotion();
   const grid = document.querySelector(".tool-grid");
   const entries = [];
   for (const [category, title, tools] of groups) {

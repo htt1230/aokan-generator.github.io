@@ -92,18 +92,20 @@
           <a href="#start-title">テンプレートから作る <span aria-hidden="true">↓</span></a>
         </div>
       </div>
-      <div class="showcase-scene">
+      <div class="showcase-scene is-loading">
         <div class="showcase-plate" id="showcase-plate" aria-hidden="true">
           <div class="showcase-face">
-            <img src="./assets/previews/drawing-junction-roadname.webp" width="365" height="280" fetchpriority="high" alt="">
-            <canvas id="showcase-surface" hidden></canvas>
+            <div id="showcase-art" class="showcase-art">
+              <img src="./assets/previews/showcase-sign.svg" width="365" height="280" fetchpriority="high" alt="">
+            </div>
+            <div class="showcase-gloss"></div>
           </div>
           <div class="showcase-edge showcase-edge-top"></div>
           <div class="showcase-edge showcase-edge-bottom"></div>
           <div class="showcase-edge showcase-edge-left"></div>
           <div class="showcase-edge showcase-edge-right"></div>
         </div>
-        <button id="showcase-spin" type="button" aria-label="看板を左右に揺らす"></button>
+        <button id="showcase-spin" type="button" aria-label="看板を回して切り替える" disabled></button>
       </div>
     </section>
     <div class="start-heading">
@@ -685,9 +687,12 @@
     </header>
     <p id="reflection-help">ドラッグで回転、ホイールで拡大・縮小。矢印キーと＋／－キーでも操作できます。</p>
     <div id="reflection-stage" class="reflection-stage" tabindex="0" aria-label="看板" aria-describedby="reflection-help">
-      <div id="reflection-board" class="reflection-board" hidden>
-        <canvas id="reflection-face"></canvas>
+      <div id="reflection-scene" class="reflection-scene" aria-hidden="true">
+        <div id="reflection-board" class="reflection-board" hidden>
+          <canvas id="reflection-face"></canvas>
+        </div>
       </div>
+      <div id="reflection-input" class="reflection-input" aria-hidden="true"></div>
     </div>
     <div class="project-dialog-actions">
       <div class="reflection-settings">

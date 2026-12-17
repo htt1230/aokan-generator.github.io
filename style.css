@@ -96,7 +96,9 @@ h1 { font-size: clamp(1.12rem, 2.1vw, 1.6rem); letter-spacing: .025em; }
 .reflection-dialog .secondary:hover { background: #2b394a; }
 .reflection-dialog #reflection-help { color: #a6b2c4; font-size: .875rem; }
 .reflection-dialog #reflection-status:empty { display: none; }
-.reflection-stage { display: grid; place-items: center; min-height: 0; overflow: hidden; perspective: 1000px; cursor: grab; touch-action: none; }
+.reflection-stage { position: relative; min-height: 0; overflow: hidden; cursor: grab; touch-action: none; }
+.reflection-scene { position: absolute; inset: 0; display: grid; place-items: center; perspective: 1000px; pointer-events: none; }
+.reflection-input { position: absolute; inset: 0; z-index: 1; cursor: inherit; touch-action: none; user-select: none; }
 .reflection-stage:focus:not(:focus-visible) { outline: none; }
 .reflection-stage:active { cursor: grabbing; }
 .reflection-board { position: relative; transform-style: preserve-3d; pointer-events: none; }

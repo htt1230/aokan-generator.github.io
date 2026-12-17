@@ -506,6 +506,9 @@ function selectProjectTab(tab) {
     byId(entry.getAttribute("aria-controls")).hidden = !active;
   }
   if (tab === projectTabs[1]) renderStartProjects();
+  else if (matchMedia("(min-width: 781px)").matches) {
+    byId("start-title").scrollIntoView({ block: "start", behavior: "instant" });
+  }
 }
 for (const tab of projectTabs) {
   tab.addEventListener("click", () => selectProjectTab(tab));
@@ -515,7 +518,9 @@ for (const tab of projectTabs) {
     const next = event.key === "Home" ? projectTabs[0] : event.key === "End" ? projectTabs[1]
       : projectTabs.find(entry => entry !== tab);
     selectProjectTab(next);
-    next.focus();
+    if (next === projectTabs[0] && matchMedia("(min-width: 781px)").matches) {
+      byId("start-title").focus({ preventScroll: true });
+    } else next.focus();
   });
 }
 
@@ -643,14 +648,15 @@ function templatePreviewSvg(template, prefix) {
   return svgNode("svg", { viewBox: `0 0 ${width} ${height}`, width, height }, [defs, painted]);
 }
 
-function showcaseTemplate() {
-  return templateFor("drawing-junction-roadname", "cross");
+const showcaseTemplates = ["drawing-junction-roadname", "drawing-advance-roadname", "drawing-direction-123", "drawing-direction-127"];
+function showcaseTemplate(id = showcaseTemplates[0]) {
+  return templateFor(id, "cross");
 }
 
-async function showcasePreviewSvg() {
+async function showcasePreviewSvg(id) {
   await ensureEditorFonts();
   if (!font || !latinFont()) throw new Error("Preview fonts unavailable");
-  return templatePreviewSvg(showcaseTemplate(), "showcase-");
+  return templatePreviewSvg(showcaseTemplate(id), "showcase-");
 }
 
 const svg = svgNode("svg", { tabindex: "0", "aria-label": "標識プレビュー" });
@@ -690,7 +696,7 @@ const extraCards = [...selectableTemplates].filter(([id]) => !staticCardIds.has(
   return card;
 });
 byId("start-choices").append(...extraCards);
-setupLibrary(showcasePreviewSvg);
+setupLibrary(showcaseTemplates, showcasePreviewSvg);
 byId("start-choices").addEventListener("click", event => {
   const selected = event.target.closest("[data-start-template]")?.dataset.startTemplate;
   if (selected !== "blank" && !selectableTemplates.has(selected)) return;
@@ -3964,7 +3970,8 @@ const openReflection = setupSignOutput(byId, () => {
 }, currentTemplate, extension => state.junction === "cross" ? `aokan-${state.id}.${extension}`
   : `aokan-${state.id}-${state.junction}.${extension}`);
 byId("showcase-preview").addEventListener("click", () => {
-  openReflection(showcaseTemplate(), showcasePreviewSvg);
+  const id = byId("showcase-plate").dataset.template;
+  openReflection(showcaseTemplate(id), () => showcasePreviewSvg(id));
 });
 
 async function parseJapaneseFont(file) {
