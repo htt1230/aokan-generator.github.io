@@ -1,4 +1,4 @@
-const tags = /<(?:\/(size|width|height|spacing)|(size|width|height|spacing)\s*=\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))(%?)\s*)>/gi;
+const tags = /<(?:\/(size|width|height|spacing|x|y)|(size|width|height|spacing|x|y)\s*=\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))(mm|%)?\s*)>/gi;
 
 export function styledText(value) {
   if (Array.isArray(value)) return value;
@@ -6,18 +6,24 @@ export function styledText(value) {
   let offset = 0;
   const append = text => {
     const attrs = Object.fromEntries(styles.map(({ name, amount }) => [name, amount]));
+    for (const axis of ["x", "y"]) {
+      const position = styles.reduce((sum, style) => sum + (style.name === axis ? style.amount : 0), 0);
+      if (position) attrs[axis] = position;
+      else delete attrs[axis];
+    }
     for (const char of text) glyphs.push({ char, ...attrs });
   };
   for (const match of value.matchAll(tags)) {
     append(value.slice(offset, match.index));
-    const [, closing, opening, raw, percent] = match;
+    const [, closing, opening, raw, unit] = match;
     if (closing && styles.at(-1)?.name === closing.toLowerCase()) {
       styles.pop();
     } else if (opening) {
       const name = opening.toLowerCase(), amount = Number(raw);
-      const valid = name === "spacing"
-        ? !percent && amount >= -400 && amount <= 400
-        : amount >= 1 && amount <= 400;
+      const position = name === "x" || name === "y";
+      const valid = position ? unit !== "%" && Math.abs(amount) <= 10000
+        : name === "spacing" ? !unit && Math.abs(amount) <= 400
+        : (!unit || unit === "%") && amount >= 1 && amount <= 400;
       if (valid) styles.push({ name, amount });
       else append(match[0]);
     } else {

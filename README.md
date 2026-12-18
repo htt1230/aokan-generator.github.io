@@ -1,8 +1,8 @@
-# あおかん工房
+# 道路看板工房
 
 北海道の道路案内標識をモデルに、ブラウザーで青看板を作成できる無料の道路標識ジェネレーターです。地名や矢印を組み合わせ、完成した道路標識をSVGで保存できます。
 
-**[あおかん工房を開く](https://htt1230.github.io/aokan-generator.github.io/)**
+**[道路看板工房を開く](https://htt1230.github.io/aokan-generator.github.io/)**
 
 Aokan Generator is a free Japanese road sign generator for creating and exporting guide signs as SVG.
 

@@ -55,38 +55,92 @@ function positionPath(path, dx, dy = 0, scaleX = 1, scaleY = 1) {
   return path;
 }
 
+let addressDigitFont;
+export function setAddressDigitFont(font) {
+  addressDigitFont = font;
+}
+
 const glyphWidthScale = ({ size = 100, width = 100 }) => size * width / 10000;
 const glyphHeightScale = ({ size = 100, height = 100 }) => size * height / 10000;
+const normalizeAddressChar = char => /[０-９－]/u.test(char) ? char.normalize("NFKC") : char;
 
-function line(font, value, x, y, height, reference, { mixedLatin, digitFace, placeName = false, fromTop = false, centered = false, rightAligned = false, spacing = null, width = 1, maxWidth = Infinity, maxHeight = Infinity } = {}) {
+function line(font, value, x, y, height, reference, { mixedLatin, digitFace, placeName = false, signalAddress = false, addressKanjiWeight = 100, fromTop = false, fromBottom = false, centered = false, rightAligned = false, spacing = null, width = 1, maxWidth = Infinity, maxHeight = Infinity } = {}) {
   const glyphs = styledText(value ?? "");
   if (!font || !glyphs.length) return null;
+  const addressText = reference === "国" ? plainText(glyphs) : "";
+  const compassOnly = /^(?=.*[北南東西])[北南東西0-9０-９]+$/u.test(addressText);
+  const oldAddress = signalAddress === "old" && addressDigitFont;
+  const blockAddress = oldAddress || (signalAddress && addressText.length > 0);
   const kanjiSpacing = spacing ?? (glyphs.filter(({ char }) => han.test(char)).length >= 3 ? longKanjiSpacing : shortKanjiSpacing);
   const runs = [];
   for (const glyph of glyphs) {
-    const { char: character, spacing: inlineGap } = glyph;
+    const { char, spacing: inlineGap, x: offsetX = 0, y: offsetY = 0 } = glyph;
+    const character = blockAddress ? normalizeAddressChar(char) : char;
+    const addressNumber = blockAddress && /^[0-9]$/.test(character);
     const widthScale = glyphWidthScale(glyph), heightScale = glyphHeightScale(glyph);
     const digit = digitFace && /[0-9]/.test(character);
-    const latin = mixedLatin && alphanumeric.test(character);
-    const face = digit ? digitFace : latin ? mixedLatin : font;
-    const sample = digit ? "0" : latin ? "H" : reference;
+    const latin = mixedLatin && (alphanumeric.test(character) || (blockAddress && character === "-"));
+    const customGlyph = oldAddress && (addressNumber || character === "-" || (compassOnly && /^[北南東西]$/u.test(character)));
+    const face = customGlyph ? addressDigitFont : digit ? digitFace : latin ? mixedLatin : font;
+    const sample = digit || customGlyph || addressNumber ? "0" : latin ? "H" : reference;
     const kanji = placeName && han.test(character);
     const spaced = placeName && (spacing === null ? kanji : /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(character));
     const previous = runs.at(-1);
     const space = character === "　";
-    if (!space && !spaced && !kanji && inlineGap === undefined && previous?.face === face &&
+    if (!blockAddress && !space && !spaced && !kanji && inlineGap === undefined && previous?.face === face &&
         previous.sample === sample && previous.widthScale === widthScale && previous.heightScale === heightScale &&
+        previous.offsetX === offsetX && previous.offsetY === offsetY &&
         !previous.space && !previous.spaced &&
         !previous.kanji && previous.inlineGap === undefined) previous.value += character;
-    else runs.push({ value: character, face, sample, kanji, spaced, widthScale, heightScale, inlineGap, space });
+    else runs.push({ value: character, face, sample, kanji, spaced, widthScale, heightScale, inlineGap, space, addressNumber, offsetX, offsetY });
   }
   const path = font.getPath("", 0, 0, 1);
   let cursor = 0;
-  runs.forEach(({ face, sample, value, kanji, spaced, widthScale, heightScale, inlineGap, space }, i) => {
+  let addressInkRight;
+  const thick = font.getPath("", 0, 0, 1);
+  const weightDelta = Math.max(0, addressKanjiWeight - 100);
+  const offsets = [];
+  runs.forEach(({ face, sample, value, kanji, spaced, widthScale, heightScale, inlineGap, space, addressNumber, offsetX, offsetY }, i) => {
     const box = face.charToGlyph(sample).getPath(0, 0, face.unitsPerEm).getBoundingBox();
     const size = height * face.unitsPerEm / (box.y2 - box.y1);
-    const scaleX = widthScale * (kanji ? kanjiWidth : 1);
-    if (!space) path.extend(positionPath(face.getPath(value, 0, 0, size), cursor, 0, scaleX, heightScale));
+    let scaleX = widthScale * (kanji && !blockAddress ? kanjiWidth : 1);
+    let scaleY = heightScale;
+    if (!space) {
+      const run = face.getPath(value, 0, 0, size);
+      let shiftY = 0;
+      if (blockAddress && run.commands.length) {
+        const ink = run.getBoundingBox();
+        // Reserve a square cell for each kanji so its ink width cannot move the following number.
+        const cellWidth = kanji && (!oldAddress || !compassOnly) ? height * widthScale : 0;
+        if (cellWidth) scaleX = Math.min(scaleX, cellWidth / (ink.x2 - ink.x1));
+        if (!oldAddress || !compassOnly) scaleY *= Math.min(1, height / (ink.y2 - ink.y1));
+        const padding = Math.max(0, cellWidth - (ink.x2 - ink.x1) * scaleX) / 2;
+        const previous = runs[i - 1];
+        if (previous && !previous.space && addressInkRight !== undefined) {
+          // 北11東11: the two stems are about 0.60 character heights apart.
+          // Allow the narrow 1 extra space on each side of its ink.
+          const narrowSides = Number(previous.value === "1") + Number(value === "1");
+          const betweenDigits = previous.addressNumber && addressNumber;
+          const hyphen = value === "-" || previous.value === "-";
+          const oldGap = (hyphen ? 0.10 : betweenDigits ? 0.10 : addressNumber ? 0.21 : 0.30) + (hyphen ? 0 : 0.10 * narrowSides);
+          const compact = betweenDigits || value === "-" || previous.value === "-";
+          const modernGap = compact ? 0.08 : glyphs.length === 2 && addressNumber ? 0.32 : 0.15;
+          const gap = spacing == null ? (oldAddress ? oldGap : modernGap) * height : spacing * height / 300;
+          cursor = addressInkRight + gap + (previous.inlineGap ?? inlineGap ?? 0);
+        }
+        cursor += padding - ink.x1 * scaleX;
+        addressInkRight = cursor + ink.x2 * scaleX + padding;
+        shiftY = -height / 2 - (ink.y1 + ink.y2) * scaleY / 2;
+      }
+      const start = path.commands.length;
+      const positioned = positionPath(run, cursor, shiftY, scaleX, scaleY);
+      path.extend(positioned);
+      if (blockAddress && !compassOnly && !oldAddress &&
+          /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(value) && weightDelta) {
+        thick.extend(positionPath(run, cursor, shiftY, scaleX, scaleY));
+      }
+      if (offsetX || offsetY) offsets.push([start, path.commands.length, offsetX, offsetY]);
+    }
     cursor += space ? size * widthScale : face.getAdvanceWidth(value, size) * scaleX;
     const next = runs[i + 1];
     if (spaced && next?.spaced) cursor += kanjiSpacing * height / 300;
@@ -95,15 +149,20 @@ function line(font, value, x, y, height, reference, { mixedLatin, digitFace, pla
   const hasInk = path.commands.length > 0;
   if (!hasInk && !runs.some(run => run.space)) return null;
   const ink = hasInk ? path.getBoundingBox() : { x1: 0, x2: cursor, y1: -height, y2: 0 };
-  const x1 = runs[0].space ? Math.min(0, ink.x1) : ink.x1;
-  const x2 = runs.at(-1).space ? Math.max(cursor, ink.x2) : ink.x2;
-  const { y1, y2 } = ink;
+  const x1 = blockAddress || runs[0].space ? Math.min(0, ink.x1) : ink.x1;
+  const x2 = runs.at(-1).space ? Math.max(cursor, ink.x2) : addressInkRight ?? ink.x2;
+  const y1 = blockAddress ? Math.min(-height, ink.y1) : ink.y1;
+  const y2 = blockAddress ? Math.max(0, ink.y2) : ink.y2;
   const fittedHeight = y2 > y1 ? Math.min(1, maxHeight / (y2 - y1)) : 1;
-  const originY = centered ? y - (y1 + y2) / 2 * fittedHeight : fromTop ? y - y1 * fittedHeight : y;
+  const originY = centered ? y - (y1 + y2) / 2 * fittedHeight
+    : fromTop ? y - y1 * fittedHeight : fromBottom ? y - y2 * fittedHeight : y;
   const fittedWidth = x2 > x1 && maxWidth > 0 ? Math.min(width * fittedHeight, maxWidth / (x2 - x1)) : width * fittedHeight;
   const originX = rightAligned ? x - x2 * fittedWidth : x - (x1 + x2) / 2 * fittedWidth;
   positionPath(path, originX, originY, fittedWidth, fittedHeight);
-  return { path: path.toPathData(3), box: {
+  for (const [start, end, dx, dy] of offsets) positionPath({ commands: path.commands.slice(start, end) }, dx, dy);
+  return { path: path.toPathData(3), thickPath: thick.commands.length ? thick.toPathData(3) : null,
+    thickWidth: height * weightDelta / 100 * 0.06,
+    box: offsets.length && hasInk ? path.getBoundingBox() : {
     x1: x1 * fittedWidth + originX, x2: x2 * fittedWidth + originX,
     y1: y1 * fittedHeight + originY, y2: y2 * fittedHeight + originY,
   }, widthLimited: fittedWidth < width };
@@ -116,53 +175,67 @@ function drawingTextGeometry(item, profile, japanese, latin, distanceFont, missi
   const lineGap = (item.lineGap ?? profile.lineGap ?? defaultLineGap) - (profile.lineGap ?? defaultLineGap);
   const lines = [], unsupported = new Set();
   const manualRomanWidth = item.romanWidthScale != null;
+  const addressStyle = profile.signalAddress ? "modern" : profile.address ? "old" : false;
   let romanLimit = Infinity;
 
-  function ink(value, left, top, width, height, isRoman, rightAligned = false, extraX = 0, extraY = 0) {
+  function ink(value, left, top, width, height, isRoman, rightAligned = false, extraX = 0, extraY = 0, fromBottom = false) {
     const text = plainText(value);
     const latinOnly = isRoman || /^[\x20-\x7e　]+$/u.test(text);
     const font = latinOnly ? latin : japanese;
     const digits = distanceDigitFace(item, place, distanceFont);
-    const reference = !latinOnly ? "国" : /^\d/.test(text) ? "0" : /^m$/.test(text) ? "m" : "H";
+    const reference = !latinOnly ? "国" : /^\d/.test(text) ? "0" : /^(km|m)$/i.test(text) ? text[0] : "H";
     const widthScale = (item.widthScale ?? 100) * (isRoman ? item.romanWidthScale ?? 100 : item.japaneseWidthScale ?? 100) / 10000;
     const glyphs = styledText(value);
     const inlineWidth = glyphs.reduce((max, glyph) => Math.max(max, glyphWidthScale(glyph)), 1);
     const inlineHeight = glyphs.reduce((max, glyph) => Math.max(max, glyphHeightScale(glyph)), 1);
-    const result = line(font, value,
+    const characters = isRoman && profile.romanSpacing
+      ? glyphs.map(glyph => ({ spacing: profile.romanSpacing * resize, ...glyph }))
+      : glyphs;
+    const result = line(font, characters,
       x + ((left + width * (rightAligned ? 1 : 0.5)) * factor - profile.x + extraX) * resize,
-      y + ((top + height / 2) * factor - profile.y + extraY + (isRoman ? lineGap : 0)) * resize,
+      y + ((top + height * (fromBottom ? 1 : 0.5)) * factor - profile.y + extraY + (isRoman ? lineGap : 0)) * resize,
       height * factor * resize, reference, {
-        centered: true, rightAligned, mixedLatin: latinOnly ? undefined : latin, digitFace: digits,
+        centered: !fromBottom, fromBottom, rightAligned, mixedLatin: latinOnly ? undefined : latin, digitFace: digits,
         maxWidth: isRoman && manualRomanWidth ? Infinity
           : Math.min(width * factor * resize * inlineWidth * (item.widthScale ?? 100) / 100,
             isRoman ? romanLimit : Infinity),
         maxHeight: height * factor * resize * inlineHeight,
         width: widthScale,
-        placeName: !latinOnly, spacing,
+        placeName: !latinOnly, signalAddress: addressStyle, addressKanjiWeight: item.addressKanjiWeight,
+        spacing: addressStyle ? item.spacing ?? null : spacing,
       });
     if (result) lines.push(result);
-    missing(value, char => latinOnly || alphanumeric.test(char) ? latin : japanese).forEach(char => unsupported.add(char));
+    const renderedText = addressStyle && !latinOnly ? [...text].map(normalizeAddressChar).join("") : value;
+    missing(renderedText, char => latinOnly || alphanumeric.test(char) ? latin : japanese).forEach(char => unsupported.add(char));
   }
 
-  function content(value, [left, top, width, height, count = 1, pitch = width], isRoman, alignRight = false, shift = 0) {
+  function content(value, [left, top, width, height, count = 1, pitch = width], isRoman, shift = 0) {
     if (!value?.length) return;
-    if (count === 1) { ink(value, left, top, width, height, isRoman, alignRight, shift); return; }
+    if (count === 1) { ink(value, left, top, width, height, isRoman, false, shift); return; }
     const chars = cellText(value), offsets = spacingOffsets(chars);
     const frameWidth = (count - 1) * pitch + width;
     const step = chars.length > 1 ? (frameWidth - width) / (chars.length - 1) : 0;
     const cellWidth = chars.length > count ? Math.min(width, step) : width;
     chars.forEach((char, i) => {
-      const firstCell = alignRight ? count - chars.length : (count - chars.length) / 2;
+      const firstCell = (count - chars.length) / 2;
       const center = chars.length <= count
         ? (firstCell + i) * pitch + width / 2
         : i * step + width / 2;
-      const extraX = shift + offsets[i] + (alignRight ? 0 : (i - (chars.length - 1) / 2) * spacing);
+      const extraX = shift + offsets[i] + (i - (chars.length - 1) / 2) * spacing;
       ink([char], left + center - cellWidth / 2, top, cellWidth, height, isRoman, false, extraX);
     });
   }
 
   const parts = (value, boxes, isRoman) => {
     if (!boxes || !value.length) return;
+    if (profile.split === "metric" && boxes.length === 2) {
+      const [number, unit] = splitStyledText(value, /^(.*?)[ \t]*(km|m)[ \t]*$/id);
+      const [left, top, cellWidth, height, count = 1, pitch = cellWidth] = boxes[0];
+      const width = (count - 1) * pitch + cellWidth;
+      ink(number, left, top, width, height, isRoman, true, 0, 0, true);
+      if (unit) ink(unit, ...boxes[1].slice(0, 4), isRoman, true, 0, 0, true);
+      return;
+    }
     if (profile.split === "vertical" && !isRoman) {
       const chars = cellText(value), offsets = spacingOffsets(chars);
       const [left, top, width, height] = boxes[0];
@@ -177,7 +250,12 @@ function drawingTextGeometry(item, profile, japanese, latin, distanceFont, missi
       });
       return;
     }
-    if (boxes.length === 1) { content(value, boxes[0], isRoman); return; }
+    if (boxes.length === 1) {
+      if (!isRoman && (item.kind === "distance" || /^distance(?:-|$)/.test(item.id))) {
+        ink(value, ...boxes[0].slice(0, 4), false, false, 0, 0, true);
+      } else content(value, boxes[0], isRoman);
+      return;
+    }
     if (profile.split === "cells" && !isRoman) {
       const chars = cellText(value);
       const [left, top, , height] = boxes[0];
@@ -188,22 +266,20 @@ function drawingTextGeometry(item, profile, japanese, latin, distanceFont, missi
         const offsets = spacingOffsets(chars);
         boxes.forEach((box, i) => {
           const shift = offsets[i] + (i - (chars.length - 1) / 2) * spacing;
-          content([chars[i]], box, false, false, shift);
+          content([chars[i]], box, false, shift);
         });
       }
       return;
     }
     let values;
-    if (profile.split === "metric") {
-      values = splitStyledText(value, /^(.*?)[ \t]*(km|m)[ \t]*$/id);
-    } else if (profile.split === "words") {
+    if (profile.split === "words") {
       values = splitStyledText(value, /^([^ \t]+)[ \t]+(.+)$/d);
     } else {
       const chars = cellText(value);
       values = boxes.map((_, i) => i === boxes.length - 1 ? chars.slice(i) : chars.slice(i, i + 1));
     }
     const offsets = spacingOffsets(values, (left, right) => spacingBetween(left.at(-1), right[0]));
-    boxes.forEach((box, i) => content(values[i], box, isRoman, profile.split === "metric", offsets[i] ?? 0));
+    boxes.forEach((box, i) => content(values[i], box, isRoman, offsets[i] ?? 0));
   };
 
   parts(place, profile.ja, false);
@@ -373,18 +449,23 @@ function routeGeometry(item, latin) {
   let digit = null;
   if (latin && number) {
     const count = number.length;
-    const center = shield.numberCenterY - (count >= 3 && route === "national" ? 42 : 0);
+    const numberLayout = shield.numberLayouts?.[count];
+    const center = numberLayout?.centerY ?? shield.numberCenterY;
     const create = height => {
+      if (numberLayout) {
+        return line(latin, number, x, top + center * scale, height * scale, "0",
+          { centered: true, width: numberLayout.width });
+      }
       const result = line(latin, number, x, top + (center + height / 2) * scale, height * scale, "0");
       return result;
     };
-    let height = shield.digitHeights[count - 1];
-    if (count >= 3) {
-      let low = 0, high = 400;
+    let height = numberLayout?.height ?? shield.digitHeights[count - 1];
+    if (numberLayout || count >= 3) {
+      let low = 0, high = numberLayout?.height ?? 400;
+      const margin = (border === "inset" ? borderWidth / 2 : 0) + 8;
       for (let i = 0; i < 18; i++) {
         const mid = (low + high) / 2;
         const box = create(mid).box;
-        const margin = (border === "inset" ? borderWidth / 2 : 0) + 8;
         const corners = [[box.x1 - margin, box.y1 - margin], [box.x2 + margin, box.y1 - margin],
           [box.x1 - margin, box.y2 + margin], [box.x2 + margin, box.y2 + margin]];
         if (corners.every(([px, py]) => insidePolygon(px, py, points))) low = mid;
@@ -429,11 +510,16 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont, 
     const bounds = textBoxBounds(textBox);
     return { lines: [], bounds, box: moved(bounds, dx, dy), unsupported: [], visible: true, textBox };
   }
-  if (kind === "specimen") {
+  if (kind === "specimen" || kind === "image") {
     const width = item.imageWidth * scale, height = item.imageHeight * scale;
-    const bounds = { x1: x - width / 2, x2: x + width / 2, y1: y - height / 2, y2: y + height / 2 };
+    const image = { x: x - width / 2, y: y - height / 2, width, height, href: item.image };
+    const crop = item.imageCrop;
+    const bounds = {
+      x1: image.x + width * (crop?.left ?? 0) / 100, x2: image.x + width * (1 - (crop?.right ?? 0) / 100),
+      y1: image.y + height * (crop?.top ?? 0) / 100, y2: image.y + height * (1 - (crop?.bottom ?? 0) / 100),
+    };
     return { lines: [], bounds, box: moved(bounds, dx, dy), unsupported: [], visible: true,
-      image: { x: bounds.x1, y: bounds.y1, width, height, href: item.image } };
+      image, imageClip: crop ? bounds : null };
   }
   if (kind === "bridge") {
     const length = linkedBridgeSpan === undefined ? (item.bridgeLength ?? bridgeDefaults.length) * scale
@@ -476,11 +562,14 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont, 
       if (metricDistance?.length === 2) {
         const width = (item.widthScale ?? 100) / 100;
         const unitHeight = height * (item.distanceUnitScale ?? 0.5);
-        const unit = line(latin, metricDistance[1], x, center + (height - unitHeight) / 2, unitHeight, "H",
-          { centered: true, rightAligned: true, width });
+        const baseline = center + height / 2;
+        const options = { fromBottom: true, rightAligned: true, width };
+        const unitText = plainText(metricDistance[1]);
+        const unit = line(latin, metricDistance[1], x, baseline, unitHeight, unitText[0], options);
+        const referenceUnit = line(latin, unitText, x, baseline, unitHeight, unitText[0], options);
         const digitFace = distanceDigitFace(item, value, distanceFont, item.distanceDigits !== false);
-        const digits = unit && line(digitFace ?? latin, metricDistance[0],
-          unit.box.x1 - 0.1 * height * width, center, height, "0", { centered: true, rightAligned: true, width });
+        const digits = referenceUnit && line(digitFace ?? latin, metricDistance[0],
+          referenceUnit.box.x1 - 0.1 * height * width, baseline, height, "0", options);
         const parts = [digits, unit].filter(Boolean);
         lines.push(...parts);
         boxes.push(...parts.map(part => part.box));
@@ -818,19 +907,27 @@ function bridgeArt({ x, y, length, width, end, side, rail, railStroke }, blue, w
   ]);
 }
 
-function roadCap([a, b], outward, overpass = -1) {
+function roadCap([a, b], outward) {
   const across = [b[0] - a[0], b[1] - a[1]];
   const width = Math.hypot(...across);
-  return { center: a.map((value, i) => (value + b[i]) / 2), across: across.map(value => value / width), width, outward, overpass };
+  return { center: a.map((value, i) => (value + b[i]) / 2), across: across.map(value => value / width), width, outward };
 }
 
 function roadJointPaths(template, items, elements, order) {
-  const caps = items.flatMap(item => (elements[item.id].roadCaps || []).map(cap => ({ ...cap, layer: order?.get(item.id) })));
+  const caps = items.flatMap(item => (elements[item.id].roadCaps || []).map(cap => ({ ...cap, layer: order.get(item.id) })));
   template.arrows.forEach((points, index) => {
     const spec = template.arrowSpecs?.[index];
-    if (!spec || spec.landmarkArrow || spec.roadStyle === "striped" || template.hiddenArrows?.[index]) return;
-    const overpass = spec.roadStyle === "overpass" ? index : -1;
-    const addCap = ([a, b], outward) => caps.push({ ...roadCap([points[a], points[b]], outward, overpass), layer: order?.get(`arrow-${index}`) });
+    const layer = order.get(`arrow-${index}`);
+    if (!spec || spec.landmarkArrow || layer === undefined || template.hiddenArrows?.[index]) return;
+    const addCap = ([a, b], outward) => {
+      const cap = roadCap([points[a], points[b]], outward);
+      if (spec.roadStyle === "striped") {
+        const { head, tail } = arrowEnds(points, spec);
+        const length = Math.hypot(head[0] - tail[0], head[1] - tail[1]);
+        cap.inkLength = stripePattern(length, cap.width).dash;
+      }
+      caps.push({ ...cap, layer });
+    };
     if (spec.tailIndices && spec.roadArrows !== "start" && spec.roadArrows !== "both") {
       addCap(spec.tailIndices, spec.capDirections?.tail ?? spec.tail);
     }
@@ -847,12 +944,14 @@ function roadJointPaths(template, items, elements, order) {
       const gap = first.center.map((value, axis) => value - second.center[axis]);
       if (Math.hypot(...gap) > roadJointTolerance || dot(first.outward, second.outward) > -0.999) continue;
       const radius = Math.min(first.width, second.width) / 2;
-      const overlap = Math.min(radius, 6);
-      const side = (cap, direction) => cap.center.map((value, axis) =>
-        value - cap.outward[axis] * overlap + cap.across[axis] * radius * direction);
+      const side = (cap, direction) => {
+        const overlap = Math.min(radius, 6, cap.inkLength ?? Infinity);
+        return cap.center.map((value, axis) =>
+          value - cap.outward[axis] * overlap + cap.across[axis] * radius * direction);
+      };
       const opposite = dot(first.across, second.across) < 0 ? -1 : 1;
       const corners = [side(first, -1), side(first, 1), side(second, opposite), side(second, -opposite)];
-      const layer = order ? Math.max(first.layer, second.layer) : Math.max(first.overpass, second.overpass);
+      const layer = Math.max(first.layer, second.layer);
       if (!joints.has(layer)) joints.set(layer, []);
       joints.get(layer).push(`M ${corners.map(point => point.join(" ")).join(" L ")} Z`);
     }
@@ -887,6 +986,13 @@ export function signLayerOrder(template, items) {
   return order;
 }
 
+function stripePattern(length, width) {
+  const gapRatio = 0.375;
+  const count = Math.max(1, Math.round(length / (width * 1.4) + gapRatio));
+  const period = length / (count - gapRatio);
+  return { dash: period * (1 - gapRatio), gap: period * gapRatio };
+}
+
 function specialRoadArt(points, spec, blue, white) {
   const { head, tail } = arrowEnds(points, spec);
   const [a, b] = [points[1], points.at(-1)];
@@ -900,13 +1006,11 @@ function specialRoadArt(points, spec, blue, white) {
     return svgNode("g", {}, [svgNode("polygon", { points: edge, fill: blue }), svgNode("polygon", { points: polygon, fill: white })]);
   }
   const length = Math.hypot(head[0] - tail[0], head[1] - tail[1]);
-  const gapRatio = 0.375;
-  const count = Math.max(1, Math.round(length / (width * 1.4) + gapRatio));
-  const period = length / (count - gapRatio);
+  const { dash, gap } = stripePattern(length, width);
   return svgNode("g", {}, [
     svgNode("polygon", { points: polygon, fill: blue }),
     svgNode("line", { x1: tail[0], y1: tail[1], x2: head[0], y2: head[1], stroke: white,
-      "stroke-width": width, "stroke-dasharray": `${period * (1 - gapRatio)} ${period * gapRatio}` }),
+      "stroke-width": width, "stroke-linecap": "butt", "stroke-dasharray": `${dash} ${gap}` }),
   ]);
 }
 
@@ -923,9 +1027,16 @@ function textBoxArt(item, { bounds, border, outer, gap }, blue, white, radius = 
   return outer ? [rectangle(outer + gap, "none", item.boxOuterColor ?? white, outer), inner] : [inner];
 }
 
+export function defaultItemTextColor(kind, blue, onRoadnameBase = false) {
+  if (kind === "roadname" || (kind !== "textbox" && kind !== "expressway" && onRoadnameBase)) return blue;
+  return /^#fff(?:fff)?$/i.test(blue) ? board.blue : board.white;
+}
+
 export function drawSign(template, items, elements, frame = frames.line, idPrefix = "") {
   const { height, width = board.width, blue = board.blue } = template;
-  const white = /^#fff(?:fff)?$/i.test(blue) ? board.blue : board.white;
+  const whiteBoard = /^#fff(?:fff)?$/i.test(blue);
+  const white = whiteBoard ? board.blue : board.white;
+  const landmarkModule = template.capsuleModule ?? template.rectangularLandmarkModule;
   const { inset, radius, strokeWidth = 0, whiteOutside = false } =
     !frame.whiteOutside && template.lineFrame ? template.lineFrame : frame;
   const clipId = `${idPrefix}board-clip`;
@@ -934,16 +1045,15 @@ export function drawSign(template, items, elements, frame = frames.line, idPrefi
   ]);
   const defs = svgNode("defs", {}, [clip]);
   const frameRect = { x: inset, y: inset, width: width - 2 * inset, height: height - 2 * inset, rx: radius };
-  const [ordinary] = roadPaintOrder(template);
   const order = signLayerOrder(template, items);
   const itemById = new Map(items.map(item => [item.id, item]));
   const painted = svgNode("g", { "clip-path": `url(#${clipId})`, fill: white }, template.transparent ? [] : [
-    svgNode("rect", { width, height, fill: !template.capsuleModule && !template.landmarkFrame && whiteOutside ? white : blue }),
-    template.capsuleModule ? svgNode("rect", {
-      x: 0.125 * template.capsuleModule, y: 0.125 * template.capsuleModule,
-      width: width - 0.25 * template.capsuleModule, height: height - 0.25 * template.capsuleModule,
-      rx: height / 2 - 0.125 * template.capsuleModule, fill: "none",
-      stroke: white, "stroke-width": 0.05 * template.capsuleModule,
+    svgNode("rect", { width, height, fill: !landmarkModule && !template.landmarkFrame && whiteOutside ? white : blue }),
+    landmarkModule ? svgNode("rect", {
+      x: 0.125 * landmarkModule, y: 0.125 * landmarkModule,
+      width: width - 0.25 * landmarkModule, height: height - 0.25 * landmarkModule,
+      rx: template.capsuleModule ? height / 2 - 0.125 * landmarkModule : 0.08 * landmarkModule,
+      fill: "none", stroke: white, "stroke-width": 0.05 * landmarkModule,
     }) : template.landmarkFrame ? svgNode("rect", {
       x: 1.25 * template.landmarkFrame, y: 1.25 * template.landmarkFrame,
       width: width - 2.5 * template.landmarkFrame, height: height - 2.5 * template.landmarkFrame,
@@ -963,14 +1073,12 @@ export function drawSign(template, items, elements, frame = frames.line, idPrefi
     painted.append(...template.roadnameBase.map((commands, index) =>
       svgNode("path", { d: contourPath(commands), fill: index === 1 ? blue : white })));
   }
-  const customOrder = template.layerOrder?.length ? new Map(order.map((id, i) => [id, i])) : null;
-  const joints = roadJointPaths(template, items.filter(item => !item.hidden), elements, customOrder);
+  const roadLayers = new Map(order.map((id, i) => [id, i]));
+  const joints = roadJointPaths(template, items.filter(item => !item.hidden), elements, roadLayers);
   const coverRoadJoints = layer => {
     const paths = joints.get(layer);
     if (paths) painted.append(svgNode("g", {}, [svgNode("path", { d: paths.join(" "), fill: white })]));
   };
-  const lastOrdinary = ordinary.at(-1);
-  if (lastOrdinary === undefined && !customOrder) coverRoadJoints(-1);
   for (const [position, id] of order.entries()) {
     const item = itemById.get(id);
     if (!item) {
@@ -987,15 +1095,19 @@ export function drawSign(template, items, elements, frame = frames.line, idPrefi
         : spec?.curved ? svgNode("path", { d: curvedRoadPath(points) })
         : svgNode("polygon", { points: points.map(point => point.join(",")).join(" ") });
       painted.append(art);
-      if (customOrder) coverRoadJoints(position);
-      else if (index === lastOrdinary) coverRoadJoints(-1);
-      else if (spec?.roadStyle === "overpass") coverRoadJoints(index);
+      coverRoadJoints(position);
       continue;
     }
-    const { lines, shield, badge, bridge, textBox, expressway, image, visible, textTransform, noEntryTransform, figureTransform = "" } = elements[item.id];
+    const { lines, shield, badge, bridge, textBox, expressway, image, imageClip, visible, textTransform, noEntryTransform, figureTransform = "" } = elements[item.id];
     if (item.hidden || !visible) continue;
     const group = svgNode("g", { transform: `translate(${item.dx} ${item.dy})${figureTransform}` });
-    if (image) group.append(svgNode("image", image));
+    if (image) {
+      if (imageClip) {
+        const id = `${idPrefix}image-clip-${item.id}`;
+        defs.append(svgNode("clipPath", { id }, [svgNode("rect", rectDimensions(imageClip))]));
+        group.append(svgNode("image", { ...image, "clip-path": `url(#${id})` }));
+      } else group.append(svgNode("image", image));
+    }
     if (bridge) group.append(bridgeArt(bridge, blue, white));
     if (textBox) group.append(...textBoxArt(item, textBox, blue, white));
     if (expressway) {
@@ -1043,13 +1155,20 @@ export function drawSign(template, items, elements, frame = frames.line, idPrefi
         svgNode("path", { d: inside, fill: white }),
       );
     }
-    const textColor = textBox ? item.boxTextColor ?? white : badge?.kind === "roadname" || template.roadnameBase ? blue : white;
-    const paths = lines.map(({ path, transform, fill }) => svgNode("path", { d: path, fill: fill ?? textColor, ...(transform ? { transform } : {}),
-      "fill-rule": elements[item.id].evenOdd ? "evenodd" : "nonzero" }));
+    const textColor = (textBox ? item.boxTextColor : item.textColor) ??
+      defaultItemTextColor(item.kind, blue, Boolean(template.roadnameBase));
+    const invertPictogram = whiteBoard && template.invertRoadsidePictogram && item.kind === "roadside";
+    const paths = lines.flatMap(({ path, thickPath, thickWidth, transform, fill }) => [
+      svgNode("path", { d: path, fill: invertPictogram ? (fill === board.blue ? board.white : board.blue) : fill ?? textColor,
+        ...(transform ? { transform } : {}), "fill-rule": elements[item.id].evenOdd ? "evenodd" : "nonzero" }),
+      ...(thickPath ? [svgNode("path", { d: thickPath, fill: "none", stroke: fill ?? textColor,
+        "stroke-width": thickWidth, "stroke-linejoin": "round", "stroke-linecap": "round",
+        ...(transform ? { transform } : {}) })] : []),
+    ]);
     if (textTransform) group.append(svgNode("g", { transform: textTransform }, paths));
     else group.append(...paths);
     painted.append(group);
-    if (customOrder) coverRoadJoints(position);
+    coverRoadJoints(position);
   }
   return { defs, painted };
 }

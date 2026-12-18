@@ -24,7 +24,7 @@ function distanceRows(wide, upper, lower) {
     const x = wide ? 730 : 700, pitch = wide ? 360 : 390;
     return [
       place([x, top, 300, 300, wide ? 3 : 2, pitch], [x, top + (wide && top === 105 ? 350 : 360), wide ? 1020 : 690, 150]),
-      metric(wide ? [1915, top, 170, 300, 3] : [1480, top, 172, 300, 2],
+      metric(wide ? [1915, top, 170, 300, 3] : [1480, top, 172.5, 300, 2],
         [wide ? 2455 : 1855, top + 150, 240, 150]),
     ];
   };
@@ -46,7 +46,6 @@ export const drawingTextLayouts = {
       [`distance-${index + 1}`, metric([1480, top, 172.5, 300, 2], [1855, top + 150, 240, 150])],
     ];
   })),
-  "114-b-layout": { "text-landmark": place([295, 43, 100, 100, 5, 120], [295, 163, 580, 50]) },
   "119-a-layout": { "text-street-name": place([122, 38, 100, 100, 4, 129], [122, 148, 488, 50]) },
   "119-b-layout": { "text-street-name": place([155, 38, 100, 100, 4, 129], [155, 147, 487, 50]) },
   "119-c-layout": {

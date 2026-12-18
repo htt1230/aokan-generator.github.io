@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f2f5fa">
-  <title>あおかん工房 | 青看板ジェネレーター・SVG出力</title>
-  <meta name="description" content="あおかん工房は、北海道の道路案内標識をモデルに青看板を無料で作成できるブラウザーアプリです。地名・矢印・路線番号を編集し、完成した標識をSVGで保存できます。">
+  <title>道路看板工房 | 青看板ジェネレーター・SVG出力</title>
+  <meta name="description" content="道路看板工房は、北海道の道路案内標識をモデルに青看板を無料で作成できるブラウザーアプリです。地名・矢印・路線番号を編集し、完成した標識をSVGで保存できます。">
   <meta name="robots" content="index, follow, max-image-preview:large">
   <link rel="canonical" href="https://htt1230.github.io/aokan-generator.github.io/">
   <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml" sizes="any">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="ja_JP">
-  <meta property="og:site_name" content="あおかん工房">
-  <meta property="og:title" content="あおかん工房 | 青看板ジェネレーター・SVG出力">
+  <meta property="og:site_name" content="道路看板工房">
+  <meta property="og:title" content="道路看板工房 | 青看板ジェネレーター・SVG出力">
   <meta property="og:description" content="北海道の道路案内標識をモデルに、地名や矢印、路線番号を組み合わせて青看板を作成。完成した標識をSVGで保存できます。">
   <meta property="og:url" content="https://htt1230.github.io/aokan-generator.github.io/">
   <meta property="og:image" content="https://htt1230.github.io/aokan-generator.github.io/assets/aokan-og.png">
@@ -21,7 +21,7 @@
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="北海道の地名を使った道路案内標識の作例">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="あおかん工房 | 青看板ジェネレーター・SVG出力">
+  <meta name="twitter:title" content="道路看板工房 | 青看板ジェネレーター・SVG出力">
   <meta name="twitter:description" content="北海道の道路案内標識をモデルに、ブラウザーで青看板を作成してSVGで保存。">
   <meta name="twitter:image" content="https://htt1230.github.io/aokan-generator.github.io/assets/aokan-og.png">
   <meta name="twitter:image:alt" content="北海道の地名を使った道路案内標識の作例">
@@ -29,7 +29,7 @@
   {
     "@context": "https://schema.org",
     "@type": "WebApplication",
-    "name": "あおかん工房",
+    "name": "道路看板工房",
     "alternateName": ["青看板ジェネレーター", "Aokan Generator", "Japanese Road Sign Generator"],
     "description": "北海道の道路案内標識をモデルに、地名・矢印・路線番号を編集して青看板を作成し、SVGで保存できる無料のブラウザーアプリ。",
     "url": "https://htt1230.github.io/aokan-generator.github.io/",
@@ -45,6 +45,16 @@
   </script>
   <link rel="stylesheet" href="./style.css">
   <link rel="stylesheet" href="./studio.css">
+  <script>
+    if (document.fonts) {
+      const root = document.documentElement;
+      root.classList.add("ui-fonts-loading");
+      Promise.allSettled([
+        document.fonts.load('700 16px "Aokan BIZ UD"', '看板'),
+        document.fonts.load('400 16px "M PLUS Rounded 1c"', '青看板'),
+      ]).then(() => root.classList.remove("ui-fonts-loading"));
+    }
+  </script>
   <script src="./assets/opentype.min.js" defer></script>
   <script type="module" src="./app.js"></script>
 </head>
@@ -54,7 +64,7 @@
     <div class="topbar-inner">
       <div class="brand">
         <img class="brand-symbol" src="./assets/favicon.svg" width="36" height="36" alt="">
-        <h1><img class="brand-wordmark" src="./assets/aokan-wordmark.svg" width="800" height="160" alt="あおかん工房"></h1>
+        <h1><img class="brand-wordmark" src="./assets/aokan-wordmark.svg" width="627" height="124" alt="道路看板工房"></h1>
       </div>
       <div class="project-tabs" id="project-tabs" role="tablist" aria-label="作品">
         <button id="new-project-tab" role="tab" aria-selected="true" aria-controls="new-project-panel" type="button">新規作成</button>
@@ -84,7 +94,7 @@
       <div class="showcase-copy">
         <h2 id="showcase-title">
           <span class="showcase-title-lead">架空の<span class="aokanfont"><span lang="ja">青看板</span><span lang="en">aokanban</span></span>を</span><br>
-          作っちゃおう
+          作成
         </h2>
         <p>地名や矢印を組み合わせて、自分の道路案内標識を。3Dプレビューで反射や裏面も見られます。</p>
         <div class="showcase-actions">
@@ -98,7 +108,7 @@
             <div id="showcase-art" class="showcase-art">
               <img src="./assets/previews/showcase-sign.svg" width="365" height="280" fetchpriority="high" alt="">
             </div>
-            <div class="showcase-gloss"></div>
+            <canvas id="showcase-gloss" class="showcase-gloss"></canvas>
           </div>
           <div class="showcase-edge showcase-edge-top"></div>
           <div class="showcase-edge showcase-edge-bottom"></div>
@@ -166,8 +176,12 @@
         <strong>著名地点</strong><span>114-A · 行数と板面寸法を選択</span>
       </button>
       <button class="start-card" data-start-template="drawing-114-b-100-5" type="button">
-        <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-114-b-100-5.webp" width="440" height="102" alt="" loading="lazy" decoding="async"></span>
+        <span class="start-preview" aria-hidden="true"></span>
         <strong>著名地点（114-B）</strong><span>114-B · 1,120 × 260 mm · 設計図 16-72</span>
+      </button>
+      <button class="start-card" data-start-template="drawing-114-b-rect" type="button">
+        <span class="start-preview" aria-hidden="true"></span>
+        <strong>著名地点（114-B・四角型）</strong><span>114-B · 1,120 × 260 mm · 四角型</span>
       </button>
       <button class="start-card" data-start-template="drawing-118-b" type="button">
         <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-118-b.webp" width="440" height="149" alt="" loading="lazy" decoding="async"></span>
@@ -215,8 +229,8 @@
     </section>
     <p id="start-status" class="feedback" role="status"></p>
     <section class="start-guide" aria-labelledby="about-aokan">
-      <h2 id="about-aokan">あおかん工房とは</h2>
-      <p>あおかん工房は、日本の道路案内標識をブラウザーで作れる無料の青看板ジェネレーターです。標識の通称「アオカン」にちなんだ名前で、地名とローマ字を入れ替えたり、白紙から道路や矢印を配置したりできます。</p>
+      <h2 id="about-aokan">道路看板工房とは</h2>
+      <p>道路看板工房は、日本の道路案内標識をブラウザーで作れる無料の青看板ジェネレーターです。地名とローマ字を入れ替えたり、白紙から道路や矢印を配置したりできます。</p>
       <h3>対応する道路案内標識</h3>
       <p>交差点の方面・方向を示す108系、方面と距離を示す106-A、著名地点の114系など、寸法図をもとにしたテンプレートを用意しています。山や峠、トンネル、道の駅の標識も作成できます。</p>
       <h3>北海道の道路案内標識を作る</h3>
@@ -249,6 +263,7 @@
         <button id="add-enclosure" class="tool-button" type="button"><span aria-hidden="true">▭</span>地名の囲い</button>
         <button id="add-distance" class="tool-button" type="button"><span aria-hidden="true">km</span>距離表示</button>
         <button id="add-from-catalog" class="tool-button" type="button"><span aria-hidden="true">▤</span>PDF標識</button>
+        <button id="add-image" class="tool-button" type="button">画像を貼り付け</button>
         <button type="button" class="secondary" id="split-road" aria-pressed="false">直線をカット</button>
         <button id="add-text" class="tool-button" type="button"><span aria-hidden="true">T</span>地名・ローマ字</button>
         <button id="add-label" class="tool-button" type="button"><span aria-hidden="true">A</span>単体テキスト</button>
@@ -272,6 +287,7 @@
         <button id="add-bridge" class="tool-button" type="button"><span aria-hidden="true">═</span>橋</button>
         <button id="add-roundabout" class="tool-button" type="button"><span aria-hidden="true">◯</span>ラウンドアバウト</button>
       </div>
+      <input id="board-image-file" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml,.svg" hidden>
       </div>
     </aside>
     <section class="preview-panel panel" aria-labelledby="preview-title">
@@ -296,6 +312,10 @@
       </div>
       <div id="draw-draft-controls" hidden>
         <p id="draw-hint">青地に白い線を描き、「確定」で道路に変換します。</p>
+        <div class="draft-board-size" role="group" aria-label="板面寸法">
+          <label>幅 <input id="draft-board-width" type="number" min="100" max="10000" step="100"> mm</label>
+          <label>高さ <input id="draft-board-height" type="number" min="100" max="10000" step="100"> mm</label>
+        </div>
         <div class="tool-operations">
           <button id="confirm-road-draft" class="primary" type="button" disabled>確定</button>
           <button id="cancel-road-draft" class="secondary" type="button">キャンセル</button>
@@ -526,12 +546,32 @@
               <label id="size-control" class="size-control"><span id="size-label">大きさ</span>
                 <span class="unit"><input id="item-size" type="number" step="1" inputmode="numeric"><span>%</span></span>
               </label>
+              <label id="address-kanji-weight-field" class="size-control" hidden>
+                <span>方角以外の日本語の太さ</span>
+                <span class="unit"><input id="address-kanji-weight" type="range" min="100" max="160" step="1" value="100"><output id="address-kanji-weight-value">100%</output></span>
+              </label>
               <label id="width-control" class="size-control"><span id="width-label">全体の横幅</span>
                 <span class="unit"><input id="text-width" type="number" min="25" max="200" step="1" inputmode="numeric"><span>%</span></span>
               </label>
               <label id="height-control" class="size-control" hidden>文字の縦幅
                 <span class="unit"><input id="text-height" type="number" min="25" max="200" step="1" inputmode="numeric"><span>%</span></span>
               </label>
+              <div id="item-text-color-field" class="item-text-color-field" hidden>
+                <label>文字色<input id="item-text-color" type="color"></label>
+                <button id="reset-item-text-color" class="secondary" type="button">標準色に戻す</button>
+              </div>
+              <details id="image-crop-fields" class="property-details" open hidden>
+                <summary>画像を切り抜く</summary>
+                <div class="property-detail-body">
+                  <div class="field-grid">
+                    <label>左から<span class="unit"><input id="image-crop-left" type="number" min="0" max="95" step="0.1"><span>%</span></span></label>
+                    <label>右から<span class="unit"><input id="image-crop-right" type="number" min="0" max="95" step="0.1"><span>%</span></span></label>
+                    <label>上から<span class="unit"><input id="image-crop-top" type="number" min="0" max="95" step="0.1"><span>%</span></span></label>
+                    <label>下から<span class="unit"><input id="image-crop-bottom" type="number" min="0" max="95" step="0.1"><span>%</span></span></label>
+                  </div>
+                  <button id="reset-image-crop" type="button" class="secondary">画像全体を表示</button>
+                </div>
+              </details>
               <div id="text-box-fields" class="field-grid" hidden>
                 <label id="text-box-auto-fit-label" hidden><span><input id="text-box-auto-fit" type="checkbox" checked> 文字に合わせて枠を広げる</span></label>
                 <label><span id="text-box-width-label">枠の最小幅</span><span class="unit"><input id="text-box-width" type="number" min="1" step="any" inputmode="decimal"><span>mm</span></span></label>
@@ -544,7 +584,6 @@
                   <label>上下の余白<span class="unit"><input id="text-box-padding-y" type="number" min="0" step="any" inputmode="decimal"><span>mm</span></span></label>
                   <label>背景<select id="text-box-fill-mode"><option value="board">板面と同じ色</option><option value="custom">指定色</option><option value="transparent">透明</option></select></label>
                   <label>背景色<input id="text-box-fill-color" type="color"></label>
-                  <label>文字色<input id="text-box-text-color" type="color"></label>
                   <label>枠の色<input id="text-box-border-color" type="color"></label>
                   <label>枠の太さ<span class="unit"><input id="text-box-border-width" type="number" min="0" step="any" inputmode="decimal"><span>mm</span></span></label>
                   <label>外枠の色<input id="text-box-outer-color" type="color"></label>
@@ -558,25 +597,27 @@
                   <label id="item-latin-font-field" hidden>この項目の英数字の書体
                     <select id="item-latin-font"><option value="">既定書体を使う</option></select>
                   </label>
-                  <label id="letter-spacing-field">日本語の字間
+                  <label id="letter-spacing-field"><span class="type-property-label" data-icon="letterSpacing">日本語の字間</span>
                     <span class="unit"><input id="letter-spacing" type="number" min="-100" max="400" step="1" placeholder="自動"><span>mm</span></span>
                   </label>
-                  <label>日本語とローマ字の行間
+                  <label><span class="type-property-label" data-icon="lineSpacing">日本語とローマ字の行間</span>
                     <span class="unit"><input id="line-gap" type="number" step="0.1" inputmode="decimal"><span>mm</span></span>
                   </label>
-                  <label>日本語の横幅
+                  <label><span class="type-property-label" data-icon="textWidth">日本語の横幅</span>
                     <span class="unit"><input id="japanese-width" type="number" min="25" max="200" step="1" inputmode="numeric"><span>%</span></span>
                   </label>
-                  <label>ローマ字の横幅
+                  <label><span class="type-property-label" data-icon="textWidth">ローマ字の横幅</span>
                     <span class="unit"><input id="roman-width" type="number" min="25" max="200" step="1" inputmode="numeric" placeholder="自動" title="空欄にすると自動で幅を調整します"><span>%</span></span>
                     <span id="roman-fit-hint" class="feedback" hidden>日本語の行幅に合わせて表示中</span>
                   </label>
                 </div>
               </details>
               <details id="text-markup-help" class="font-loader" hidden>
-                <summary>文字の一部だけサイズ・字間を変える</summary>
+                <summary>タグで文字のサイズ・字間・位置を調整</summary>
                 <p><code>&lt;size=60&gt;トンネル&lt;/size&gt;</code> で囲んだ文字を60%に、<code>&lt;spacing=20&gt;中山&lt;/spacing&gt;</code> でその部分の字間を20 mm広げます。負の値で字間を詰められます。</p>
                 <p><code>&lt;width=80%&gt;中山&lt;/width&gt;</code> で横幅を80%、<code>&lt;height=90%&gt;中山&lt;/height&gt;</code> で高さを90%にします。タグは入れ子にでき、倍率は掛け合わせます。</p>
+                <p><code>30&lt;size=80&gt;km&lt;/size&gt;</code> で単位だけを標準の80%にできます。</p>
+                <p><code>30&lt;x=12&gt;&lt;y=-8&gt;km&lt;/y&gt;&lt;/x&gt;</code> で単位だけを右に12 mm、上に8 mm移動します。正の値は右・下です。</p>
               </details>
               <p id="selection-status" role="status" class="feedback"></p>
             </section>
@@ -691,6 +732,7 @@
         <div id="reflection-board" class="reflection-board" hidden>
           <canvas id="reflection-face"></canvas>
         </div>
+        <svg id="reflection-rim" class="reflection-rim"><path fill="#687581"></path><g></g></svg>
       </div>
       <div id="reflection-input" class="reflection-input" aria-hidden="true"></div>
     </div>
@@ -701,6 +743,14 @@
           <button id="reflection-lightweight" class="secondary" type="button" aria-pressed="false">軽量</button>
         </div>
         <label class="project-check"><input id="reflection-light" type="checkbox" checked>ヘッドライト</label>
+        <label id="reflection-rust-control" class="reflection-gloss" hidden>錆の模様
+          <select id="reflection-rust">
+            <option value="clean">錆なし</option>
+            <option value="edge" selected>縁の錆</option>
+            <option value="bolts">取付金具の雨だれ</option>
+            <option value="aged">経年劣化</option>
+          </select>
+        </label>
         <label class="reflection-gloss">表面の光沢<input id="reflection-front-gloss" type="range" min="0" max="100" value="50"></label>
         <label class="reflection-gloss">裏面の光沢<input id="reflection-back-gloss" type="range" min="0" max="100" value="28"></label>
       </div>

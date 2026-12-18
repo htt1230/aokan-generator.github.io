@@ -38,7 +38,12 @@ export const shields = {
     ]),
     center: [300, 399],
     numberCenterY: 375,
-    digitHeights: [200, 220, 170],
+    digitHeights: [200],
+    numberLayouts: {
+      1: { centerY: 358, height: 236, width: 1 },
+      2: { centerY: 371, height: 252, width: 1 },
+      3: { centerY: 324, height: 240, width: 0.88 },
+    },
     digits: 3,
   },
   prefectural: {

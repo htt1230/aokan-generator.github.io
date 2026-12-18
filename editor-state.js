@@ -10,7 +10,7 @@ export const latinFontNames = {
 };
 export const minFigureScale = 0.05;
 export const hasDistanceDigitStyle = kind => kind === "distance" || kind === "text" || isPlainTextFigure(kind);
-export const sizeLimits = { text: [25, 200], label: [25, 200], textbox: [25, 200], enclosure: [25, 200], specimen: [5, Infinity], route: [50, Infinity], distance: [25, 200], roadname: [25, 200], expressway: [25, 200], noentry: [25, 200], bridge: [25, 200],
+export const sizeLimits = { text: [25, 200], label: [25, 200], textbox: [25, 200], enclosure: [25, 200], specimen: [5, Infinity], image: [5, Infinity], route: [50, Infinity], distance: [25, 200], roadname: [25, 200], expressway: [25, 200], noentry: [25, 200], bridge: [25, 200],
   ...Object.fromEntries(Object.keys(pictogramPaths).map(kind => [kind, [10, Infinity]])) };
 
 const has = (object, key) => Object.hasOwn(object, key);
@@ -27,6 +27,12 @@ export function normalizeSize(kind, value) {
 }
 
 export const normalizeTextWidth = value => Number.isFinite(value) ? Math.max(25, Math.min(200, Math.round(value))) : 100;
+
+export function normalizeImageCrop(value) {
+  const percent = edge => Number.isFinite(value?.[edge]) ? Math.max(0, Math.min(95, Math.round(value[edge] * 10) / 10)) : 0;
+  const left = percent("left"), top = percent("top");
+  return { left, top, right: Math.min(percent("right"), 95 - left), bottom: Math.min(percent("bottom"), 95 - top) };
+}
 
 function readTextBoxStyle(value, item) {
   if (value.boxAutoFit === false) item.boxAutoFit = false;
@@ -50,6 +56,7 @@ function readItem(value) {
   const { id, kind, x, y } = value;
   const item = { id, kind, x, y, dx: Number.isFinite(value.dx) ? value.dx : 0, dy: Number.isFinite(value.dy) ? value.dy : 0,
     size: normalizeSize(kind, value.size), hidden: value.hidden === true };
+  if (typeof value.textColor === "string" && /^#[0-9a-f]{6}$/i.test(value.textColor)) item.textColor = value.textColor.toLowerCase();
   if (has(latinFontNames, value.latinFont)) item.latinFont = value.latinFont;
   if (hasDistanceDigitStyle(kind) && ["thin", "latin"].includes(value.distanceDigitStyle)) {
     item.distanceDigitStyle = value.distanceDigitStyle;
@@ -57,13 +64,19 @@ function readItem(value) {
   if (has(drawingTextProfiles, value.drawingTextPreset)) item.drawingTextPreset = value.drawingTextPreset;
   if (Number.isFinite(value.figureScale) && value.figureScale >= minFigureScale && value.figureScale !== 1) item.figureScale = value.figureScale;
   if (kind === "enclosure") return { ...readTextBoxStyle(value, item), boxPaddingX: 0, boxPaddingY: 0, boxFillMode: "transparent" };
-  if (kind === "specimen") {
+  if (kind === "specimen" || kind === "image") {
     if (typeof value.image !== "string" || value.image.length > 1500000 ||
-        !/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(value.image) ||
+        !/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(value.image) ||
         ![value.imageWidth, value.imageHeight].every(dimension => Number.isFinite(dimension) && dimension > 0)) return null;
-    return { ...item, image: value.image, imageWidth: value.imageWidth, imageHeight: value.imageHeight, title: text(value.title, "PDF標識") };
+    const crop = normalizeImageCrop(value.imageCrop);
+    if (Object.values(crop).some(Boolean)) item.imageCrop = crop;
+    return { ...item, image: value.image, imageWidth: value.imageWidth, imageHeight: value.imageHeight,
+      title: text(value.title, kind === "specimen" ? "PDF標識" : "貼り付け画像") };
   }
   if (kind === "text" || kind === "distance" || kind === "label") item.widthScale = normalizeTextWidth(value.widthScale);
+  if (kind === "label" && Number.isFinite(value.addressKanjiWeight)) {
+    item.addressKanjiWeight = Math.max(100, Math.min(160, Math.round(value.addressKanjiWeight)));
+  }
   if (isPlainTextFigure(kind)) {
     if (Number.isFinite(value.spacing)) item.spacing = Math.max(-100, Math.min(400, value.spacing));
     if (kind === "textbox") readTextBoxStyle(value, item);

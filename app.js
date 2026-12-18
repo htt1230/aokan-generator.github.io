@@ -1,7 +1,7 @@
 import { arrowLabels, arrowPart, board, boardBlues, bridgeDefaults, customArrow, defaultArrowheadFactor, defaultBoardBlue, defaultLineGap, defaultRoadFlatMargin, directionLayoutDefaults, expresswayPanel, frames, guidanceTextHeight, guidanceTextPresets, isPlainTextFigure, junctions, landmarkArrowPart, landmarkPanelDefault, ringPoints, roundaboutDefaults, templates, textBoxDefaults, pictogramPaths } from "./templates.js";
 import { arrowAnchors, arrowEnds, arrowSnapGuides, boxAnchors, snapArrow } from "./arrow-snap.js";
-import { hasDistanceDigitStyle, latinFontNames, layoutKey, minFigureScale, newItem, normalizeNumber, normalizeSize, normalizeTextWidth, restoreEditor, sizeLimits, starterItems, storageKey, templateFor, templateJunction } from "./editor-state.js";
-import { constrain, drawSign, geometryFor, onBoard, ringPath, roadOverlaps, signLayerOrder, svgNode, usesLatinFont, warningsFor } from "./sign.js";
+import { hasDistanceDigitStyle, latinFontNames, layoutKey, minFigureScale, newItem, normalizeImageCrop, normalizeNumber, normalizeSize, normalizeTextWidth, restoreEditor, sizeLimits, starterItems, storageKey, templateFor, templateJunction } from "./editor-state.js";
+import { constrain, defaultItemTextColor, drawSign, geometryFor, onBoard, ringPath, roadOverlaps, setAddressDigitFont, signLayerOrder, svgNode, usesLatinFont, warningsFor } from "./sign.js";
 import { cellText, plainText } from "./text-markup.js";
 import { arcRoadOutline, arcRoadPart, cornerRoadPart, defaultRoadWidth, joinedRoadParts, maxEndRetraction, recognizeRoadNetwork, roadArrowModes, roadArrowOutline, roadCenterline, roadPart, roadWidth, straightRoadJoin } from "./road-drawing.js";
 import { setupReferenceImage } from "./reference-image.js";
@@ -11,6 +11,7 @@ import { contourPath, drawContours } from "./standard-contours.js";
 import { setupSignCatalog } from "./sign-catalog.js";
 import { setupSignOutput } from "./sign-output.js";
 import { searchKey, setupLibrary } from "./studio.js";
+import { readBoardImage } from "./image-import.js";
 
 const byId = id => document.getElementById(id);
 const workspace = byId("editor-workspace");
@@ -34,8 +35,9 @@ const controls = {
   arialFile: byId("arial-file"), arialError: byId("arial-error"),
   japaneseFont: byId("japanese-font"), japaneseFontFile: byId("japanese-font-file"), japaneseFontStatus: byId("japanese-font-status"),
   distanceDigitStyle: byId("distance-digit-style"),
+  addressKanjiWeight: byId("address-kanji-weight"),
 };
-const kindLabel = { text: "地名・ローマ字", label: "単体テキスト", textbox: "テキストボックス", enclosure: "地名の囲い", specimen: "PDF標識", route: "路線番号", distance: "距離表示", roadname: "道路通称名", expressway: "高速道路番号", noentry: "進入禁止", bridge: "橋" };
+const kindLabel = { text: "地名・ローマ字", label: "単体テキスト", textbox: "テキストボックス", enclosure: "地名の囲い", specimen: "PDF標識", image: "貼り付け画像", route: "路線番号", distance: "距離表示", roadname: "道路通称名", expressway: "高速道路番号", noentry: "進入禁止", bridge: "橋" };
 Object.assign(kindLabel, { train: "鉄道アイコン", bus: "バスアイコン", roadside: "道の駅アイコン",
   "landmark-arrow": "著名地点の矢印",
   tunnel: "トンネルアイコン", car: "車のアイコン", radio: "ラジオアイコン",
@@ -132,8 +134,13 @@ const supportsRoadArrows = spec => spec?.road && spec.line && !spec.roadStyle &&
 const roadArrowMode = (spec, settings) => supportsRoadArrows(spec) && roadArrowModes.includes(settings.roadArrows)
   ? settings.roadArrows : "none";
 const roundTenth = value => Math.round(value * 10) / 10;
-const boardExtent = (value, minimum) => Number.isFinite(value)
-  ? Math.max(minimum, Math.min(10000, Math.round(value / 100) * 100)) : minimum;
+const minBlankBoardExtent = 100;
+const boardExtent = (value, minimum, fallback = minimum) => Number.isFinite(value)
+  ? Math.max(minimum, Math.min(10000, Math.round(value / 100) * 100)) : fallback;
+const defaultBoardExtent = (template, axis) => template[axis] ?? board[axis];
+const boardMinimum = (template, axis, blank = state.junction === "blank") =>
+  blank && !template.plateArtwork && !template.roadnameBase ? minBlankBoardExtent : defaultBoardExtent(template, axis);
+const draftRoadWidth = ({ width, height }) => Math.min(defaultRoadWidth, Math.max(20, Math.min(width, height) * 0.12));
 const rotationAngle = value => Number.isFinite(value)
   ? ((Math.round((value % 360) * 1000) + 360000) % 360000) / 1000 : 0;
 const snapRotation = angle => Math.round(angle / 15) * 15;
@@ -164,8 +171,8 @@ function currentTemplate() {
   const template = activeArrowLayout();
   const size = state.boardSizes[layoutKey(state.id, state.junction)] ?? {};
   const fixedBoard = template.plateArtwork || template.roadnameBase;
-  const width = fixedBoard ? template.width : boardExtent(size.width, template.width ?? board.width);
-  const height = fixedBoard ? template.height : boardExtent(size.height, template.height);
+  const width = fixedBoard ? template.width : boardExtent(size.width, boardMinimum(template, "width"), defaultBoardExtent(template, "width"));
+  const height = fixedBoard ? template.height : boardExtent(size.height, boardMinimum(template, "height"), defaultBoardExtent(template, "height"));
   const lengths = state.arrowLengths[layoutKey(state.id, state.junction)] ?? {};
   const arrowPivots = [];
   const arrowSpecs = [...template.arrowSpecs];
@@ -624,6 +631,12 @@ function renderStartPreviews(cards) {
       card.querySelector(".start-preview").replaceChildren(templatePreviewSvg(template, `card-${id}-`));
       continue;
     }
+    if (template.capsuleModule || template.rectangularLandmarkModule) {
+      const { defs, painted } = drawSign({ ...template, blue: template.boardColor }, [], {}, frames.line, `card-${id}-`);
+      const preview = svgNode("svg", { viewBox: `0 0 ${width} ${template.height}`, width, height: template.height }, [defs, painted]);
+      card.querySelector(".start-preview").replaceChildren(preview);
+      continue;
+    }
     const preview = svgNode("svg", { viewBox: `0 0 ${width} ${template.height}`, width, height: template.height }, [
       svgNode("rect", { width, height: template.height, fill: template.boardColor ?? board.blue }),
       svgNode("rect", { x: 21, y: 21, width: width - 42, height: template.height - 42, rx: 38, fill: "none", stroke: "white", "stroke-width": 15 }),
@@ -769,6 +782,40 @@ const openSignCatalog = setupSignCatalog((source, target) => {
 });
 byId("new-from-catalog").addEventListener("click", () => openSignCatalog("new"));
 byId("add-from-catalog").addEventListener("click", () => openSignCatalog("add"));
+const boardImageFile = byId("board-image-file");
+byId("add-image").addEventListener("click", () => boardImageFile.click());
+boardImageFile.addEventListener("change", () => {
+  const file = boardImageFile.files[0];
+  boardImageFile.value = "";
+  if (file) void pasteBoardImage(file);
+});
+
+async function pasteBoardImage(file) {
+  if (workspace.hidden || drag || drawingRoad) return;
+  const items = currentItems();
+  const feedback = byId("clipboard-status");
+  feedback.textContent = "画像を読み込み中です。";
+  let source;
+  try {
+    source = await readBoardImage(file);
+  } catch (error) {
+    if (!workspace.hidden && currentItems() === items) feedback.textContent = error.message;
+    return;
+  }
+  if (workspace.hidden || currentItems() !== items || drag || drawingRoad) return;
+  setPlacement(null);
+  const { width, height } = currentTemplate();
+  const scale = Math.min(width * 0.65 / source.imageWidth, height * 0.65 / source.imageHeight);
+  const item = newItem("image", items, Math.round(width / 2), Math.round(height / 2), {
+    ...source,
+    imageWidth: source.imageWidth * scale,
+    imageHeight: source.imageHeight * scale,
+  });
+  items.push(item);
+  const saved = selectItem(item.id);
+  feedback.textContent = saved ? "画像を板面に貼り付けました。" : "画像を貼り付けましたが、ブラウザーに保存できませんでした。";
+}
+
 const straightKindControls = [byId("arrow-figure-kind"), byId("bridge-figure-kind")];
 for (const control of straightKindControls) {
   for (const [value, label] of Object.entries(straightFigureKinds)) control.add(new Option(label, value));
@@ -815,7 +862,7 @@ for (const [key, { group, speed, height }] of Object.entries(guidanceTextPresets
 }
 
 function itemLabel(item) {
-  if (item.kind === "specimen") return item.title;
+  if (item.kind === "specimen" || item.kind === "image") return item.title;
   if (item.kind === "noentry" || item.kind === "bridge" || item.kind === "enclosure" || Object.hasOwn(pictogramPaths, item.kind)) return kindLabel[item.kind];
   if (item.kind === "route") return `${item.route === "national" ? "国道" : "道道"}${item.number || "（番号未入力）"}`;
   const place = plainText(item.place), roman = plainText(item.roman);
@@ -865,7 +912,6 @@ const textBoxFields = [
 const textBoxFillMode = byId("text-box-fill-mode");
 const textBoxColors = [
   { input: byId("text-box-fill-color"), key: "boxFillColor" },
-  { input: byId("text-box-text-color"), key: "boxTextColor" },
   { input: byId("text-box-border-color"), key: "boxBorderColor" },
   { input: byId("text-box-outer-color"), key: "boxOuterColor" },
 ];
@@ -879,6 +925,69 @@ function selectedBadgeStyle(item, writable = false) {
   if (item?.kind !== "expressway" || !selectedBadgePart || item.badgeParts?.[selectedBadgePart]?.hidden) return null;
   return badgePartStyle(item, selectedBadgePart, writable);
 }
+
+const itemTextColorInput = byId("item-text-color");
+const resetItemTextColor = byId("reset-item-text-color");
+
+function itemTextColorEditor(item, writable = false) {
+  if (!item || !hasLatinFontSetting(item.kind)) return null;
+  if (item.kind === "expressway") {
+    const style = selectedBadgeStyle(item, writable);
+    return style ? { style, key: "boxTextColor" } : null;
+  }
+  return { style: item, key: item.kind === "textbox" ? "boxTextColor" : "textColor" };
+}
+
+function syncItemTextColor(item) {
+  const editor = itemTextColorEditor(item);
+  byId("item-text-color-field").hidden = !editor;
+  if (!editor) return;
+  const color = editor.style[editor.key];
+  itemTextColorInput.value = color ?? defaultItemTextColor(item.kind, currentBlue(), Boolean(templates[state.id].roadnameBase));
+  resetItemTextColor.disabled = !color;
+}
+
+const imageCropInputs = ["left", "right", "top", "bottom"].map(edge => [edge, byId(`image-crop-${edge}`)]);
+const oppositeCropEdge = { left: "right", right: "left", top: "bottom", bottom: "top" };
+
+function canCropImage(item) {
+  return item?.kind === "image" || item?.kind === "specimen";
+}
+
+function syncImageCrop(item) {
+  byId("image-crop-fields").hidden = !canCropImage(item);
+  if (!canCropImage(item)) return;
+  const crop = normalizeImageCrop(item.imageCrop);
+  for (const [edge, input] of imageCropInputs) {
+    input.value = crop[edge];
+    input.max = roundTenth(95 - crop[oppositeCropEdge[edge]]);
+  }
+  byId("reset-image-crop").disabled = !item.imageCrop;
+}
+
+for (const [edge, input] of imageCropInputs) {
+  input.addEventListener("change", () => {
+    const item = selectedItem();
+    if (!canCropImage(item)) return;
+    const crop = normalizeImageCrop(item.imageCrop);
+    if (!Number.isFinite(input.valueAsNumber)) {
+      syncImageCrop(item);
+      return;
+    }
+    crop[edge] = Math.max(0, Math.min(Number(input.max), roundTenth(input.valueAsNumber)));
+    if (Object.values(crop).some(Boolean)) item.imageCrop = crop;
+    else delete item.imageCrop;
+    syncImageCrop(item);
+    refresh();
+  });
+}
+byId("reset-image-crop").addEventListener("click", () => {
+  const item = selectedItem();
+  if (!canCropImage(item) || !item.imageCrop) return;
+  delete item.imageCrop;
+  syncImageCrop(item);
+  refresh();
+});
 
 function textBoxEditor(item, writable = false) {
   if (item?.kind === "textbox" || item?.kind === "enclosure") return { style: item, defaults: {}, scale: figureSizeScale(item), background: currentBlue() };
@@ -1036,12 +1145,20 @@ function syncInspector() {
   remove.disabled = deletedPart;
   byId("item-latin-font-field").hidden = deletedPart || !hasLatinFontSetting(kind);
   controls.itemLatinFont.value = (badgePart ?? item).latinFont ?? "";
+  syncItemTextColor(item);
+  syncImageCrop(item);
   byId("item-title").textContent = kindLabel[kind];
   byId("text-fields").hidden = kind !== "text";
   for (const input of [controls.roman, controls.lineGap, controls.japaneseWidth, controls.romanWidth]) {
     input.closest("label").hidden = kind !== "text" || Boolean(item.verticalPlace && input !== controls.japaneseWidth);
   }
   byId("single-text-field").hidden = kind !== "label";
+  const oldSignalAddress = kind === "label" && item.drawingTextPreset?.startsWith("drawing-sapporo-address/") &&
+    /^[\u5317\u5357\u6771\u897f0-9０-９\uff0d-]+$/u.test(plainText(item.place));
+  byId("address-kanji-weight-field").hidden = !oldSignalAddress ||
+    !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(plainText(item.place).replace(/[\u5317\u5357\u6771\u897f]/gu, ""));
+  controls.addressKanjiWeight.value = item.addressKanjiWeight ?? 100;
+  byId("address-kanji-weight-value").value = `${controls.addressKanjiWeight.value}%`;
   byId("box-text-field").hidden = kind !== "textbox";
   const badgeName = badgePart && selectedBadgePart === "name";
   byId("letter-spacing-field").hidden = !hasJapaneseSpacing(kind) && !badgeName;
@@ -1083,7 +1200,7 @@ function syncInspector() {
   byId("bridge-fields").hidden = kind !== "bridge";
   byId("size-control").hidden = deletedPart;
   byId("size-label").textContent = kind === "route" ? "番号の大きさ" : kind === "expressway" && !badgePart ? "札全体の大きさ"
-    : kind === "enclosure" ? "囲い全体の大きさ" : kind === "specimen" ? "取り込み画像の大きさ"
+    : kind === "enclosure" ? "囲い全体の大きさ" : kind === "specimen" || kind === "image" ? "画像の大きさ"
     : kind === "noentry" || kind === "bridge" || Object.hasOwn(pictogramPaths, kind) ? "マークの大きさ" : "文字の大きさ";
   byId("width-control").hidden = !badgePart && !hasTextWidth(kind);
   byId("width-label").textContent = badgePart ? "文字の横幅" : "全体の横幅";
@@ -1165,17 +1282,19 @@ function syncBoard() {
   }
   controls.frame.value = state.frame;
   controls.frame.closest("label").hidden = Boolean(templates[state.id].transparent);
-  if ((template.capsuleModule || template.landmarkFrame) && state.junction !== "blank") controls.frame.closest("label").hidden = true;
+  if ((template.capsuleModule || template.rectangularLandmarkModule || template.landmarkFrame) && state.junction !== "blank") {
+    controls.frame.closest("label").hidden = true;
+  }
   controls.boardBlue.closest("label").hidden = Boolean(template.plateArtwork);
   controls.boardWidth.closest("label").hidden = Boolean(template.plateArtwork || template.roadnameBase);
   controls.boardHeight.closest("label").hidden = Boolean(template.plateArtwork || template.roadnameBase);
   byId("plate-color-field").hidden = !template.plateArtwork;
   if (template.plateArtwork) byId("plate-color").value = template.plateColor;
   controls.boardBlue.value = state.boardBlue;
-  controls.boardWidth.value = currentTemplate().width;
-  controls.boardWidth.min = templates[state.id].width ?? board.width;
-  controls.boardHeight.value = currentTemplate().height;
-  controls.boardHeight.min = templates[state.id].height;
+  controls.boardWidth.value = template.width;
+  controls.boardWidth.min = boardMinimum(templates[state.id], "width");
+  controls.boardHeight.value = template.height;
+  controls.boardHeight.min = boardMinimum(templates[state.id], "height");
   controls.textPreset.value = state.textPresets[layoutKey(state.id, state.junction)] ?? "";
   syncTextPresetExample();
   syncInspector();
@@ -1279,7 +1398,7 @@ function selectItem(id, additive = false, badgePart = "") {
   selectedBadgePart = !additive && item?.kind === "expressway" ? badgePart : "";
   state.selected = selectedIds.has(id) ? id : [...selectedIds].at(-1) ?? "";
   syncInspector();
-  refresh();
+  return refresh();
 }
 
 function selectArrow(index, additive = false) {
@@ -1352,7 +1471,8 @@ function distanceLayoutGuide(template) {
       return [[x, item.y, item.landmarkWidth, 300], [x, item.y + 300 + item.lineGap, item.landmarkWidth, 150]];
     }
     if (item.distanceUnitRight) {
-      return [[item.x - 510, item.y - 150, 255, 300], [item.x - 240, item.y, 240, 150]];
+      return template.textLayouts?.[item.id]?.ja ??
+        [[item.x - 240 - 30 - 345, item.y - 150, 345, 300], [item.x - 240, item.y, 240, 150]];
     }
     return [];
   });
@@ -1773,7 +1893,7 @@ controls.boardBlue.addEventListener("change", () => {
 for (const [key, input] of [["width", controls.boardWidth], ["height", controls.boardHeight]]) {
   input.addEventListener("change", () => {
     if (!Number.isFinite(input.valueAsNumber)) { syncBoard(); return; }
-    const min = key === "width" ? templates[state.id].width ?? board.width : templates[state.id].height;
+    const min = boardMinimum(templates[state.id], key);
     const size = state.boardSizes[layoutKey(state.id, state.junction)] ??= {};
     size[key] = boardExtent(input.valueAsNumber, min);
     syncBoard();
@@ -2013,9 +2133,10 @@ function setDrawingRoad(active) {
     const key = layoutKey(state.id, "blank");
     const blank = state.boardSizes[key];
     const visited = state.layouts[key] || state.addedArrows[key];
+    const template = templates[state.id];
     drawingRoad = {
-      width: boardExtent(blank?.width ?? (visited ? templates[state.id].width ?? board.width : width), templates[state.id].width ?? board.width),
-      height: boardExtent(blank?.height ?? (visited ? templates[state.id].height : height), templates[state.id].height),
+      width: boardExtent(blank?.width, boardMinimum(template, "width", true), visited ? defaultBoardExtent(template, "width") : width),
+      height: boardExtent(blank?.height, boardMinimum(template, "height", true), visited ? defaultBoardExtent(template, "height") : height),
       strokes: [], selected: "", nextStroke: 1, undo: [], redo: [],
     };
   } else {
@@ -2039,7 +2160,8 @@ function setDrawingRoad(active) {
 }
 
 function draftLayerSnapshot() {
-  return { strokes: [...drawingRoad.strokes], selected: drawingRoad.selected };
+  const { width, height, strokes, selected } = drawingRoad;
+  return { width, height, strokes: [...strokes], selected };
 }
 
 function recordDraftLayerChange() {
@@ -2068,11 +2190,35 @@ function moveDraftLayer(step) {
   renderRoadDraft();
 }
 
+for (const axis of ["width", "height"]) {
+  const input = byId(`draft-board-${axis}`);
+  input.addEventListener("change", () => {
+    if (!drawingRoad) return;
+    const before = drawingRoad[axis];
+    const next = boardExtent(input.valueAsNumber, boardMinimum(templates[state.id], axis, true), before);
+    if (drag || before === next) { input.value = before; return; }
+    recordDraftLayerChange();
+    const scale = next / before;
+    const coordinate = axis === "width" ? 0 : 1;
+    drawingRoad[axis] = next;
+    drawingRoad.strokes = drawingRoad.strokes.map(stroke => ({
+      ...stroke,
+      points: stroke.points.map(point => point.map((value, i) => i === coordinate ? value * scale : value)),
+    }));
+    renderRoadDraft();
+  });
+}
+
 function renderRoadDraft() {
   const { width, height, strokes, selected } = drawingRoad;
   const panel = { width, height };
+  for (const axis of ["width", "height"]) {
+    const input = byId(`draft-board-${axis}`);
+    input.value = panel[axis];
+    input.min = boardMinimum(templates[state.id], axis, true);
+  }
   const defs = svgNode("defs", {}, [svgNode("clipPath", { id: "draft-clip" }, [svgNode("rect", panel)])]);
-  const overlay = svgNode("g", { "clip-path": "url(#draft-clip)" }, strokes.filter(stroke => !stroke.hidden).map(({ id, points }) => svgNode("polyline", {
+  const overlay = svgNode("g", { "clip-path": "url(#draft-clip)", style: `--draft-road-width: ${draftRoadWidth(panel)}` }, strokes.filter(stroke => !stroke.hidden).map(({ id, points }) => svgNode("polyline", {
     class: "road-sketch", "aria-current": id === selected ? "true" : "false", points: points.map(point => point.join(",")).join(" "),
   })));
   if (drag?.sketch) overlay.append(drag.sketch.preview);
@@ -2101,11 +2247,12 @@ function confirmRoadDraft() {
   setDrawingRoad(false);
   state.junction = "blank";
   const key = layoutKey(state.id, state.junction);
-  if (width !== (templates[state.id].width ?? board.width) || height !== templates[state.id].height) state.boardSizes[key] = { width, height };
+  state.boardSizes[key] = { ...state.boardSizes[key], width, height };
   const added = state.addedArrows[key] ??= [];
+  const roadWidth = draftRoadWidth({ width, height });
   let selected = null;
   for (const { hidden, ...road } of roads) {
-    const index = added.push(road) - 1;
+    const index = added.push({ ...road, width: road.width ?? roadWidth }) - 1;
     if (hidden) (state.arrowTransforms[key] ??= {})[index] = { layerHidden: true };
     else selected = index;
   }
@@ -2434,7 +2581,8 @@ function pasteSelection() {
     });
   }
   for (const item of items) {
-    const { id } = newItem(item.kind, destination, item.x, item.y);
+    const { image, imageWidth, imageHeight } = item;
+    const { id } = newItem(item.kind, destination, item.x, item.y, { image, imageWidth, imageHeight });
     const copy = { ...structuredClone(item), id, dx: item.dx + x, dy: item.dy + y };
     if (copy.bridgeRoad) {
       const road = pastedArrows.get(copy.bridgeRoad.key);
@@ -2454,18 +2602,31 @@ function pasteSelection() {
   byId("clipboard-status").textContent = `${items.length + arrows.length}項目を貼り付けました。`;
 }
 
-document.addEventListener("keydown", event => {
-  if (event.target.closest?.("dialog")) return;
-  if (byId("editor-workspace").hidden || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.isComposing || drag || drawingRoad) return;
-  const key = event.key.toLowerCase();
-  if (!["c", "x", "v"].includes(key)) return;
+function handlesBoardClipboard(event) {
   const target = event.target;
-  if (target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName)) return;
-  if (key === "v" ? !clipboard : !selectionCount() || window.getSelection()?.isCollapsed === false) return;
-  event.preventDefault();
-  if (event.repeat) return;
-  if (key === "v") pasteSelection();
-  else copySelection(key === "x");
+  return !workspace.hidden && !drag && !drawingRoad &&
+    !target.closest?.("dialog, input, textarea, select") && !target.isContentEditable;
+}
+
+for (const type of ["copy", "cut"]) {
+  document.addEventListener(type, event => {
+    if (!handlesBoardClipboard(event) || !selectionCount() || window.getSelection()?.isCollapsed === false) return;
+    event.preventDefault();
+    event.clipboardData?.setData("text/plain", "");
+    copySelection(type === "cut");
+  });
+}
+
+document.addEventListener("paste", event => {
+  if (!handlesBoardClipboard(event)) return;
+  const image = [...(event.clipboardData?.files ?? [])].find(file => file.type.startsWith("image/"));
+  if (image) {
+    event.preventDefault();
+    void pasteBoardImage(image);
+  } else if (clipboard) {
+    event.preventDefault();
+    pasteSelection();
+  }
 });
 
 document.addEventListener("keydown", event => {
@@ -2533,6 +2694,30 @@ for (const { input, key } of textBoxColors) {
     update();
   });
 }
+
+function changeItemTextColor() {
+  const item = selectedItem();
+  const editor = itemTextColorEditor(item, true);
+  if (!editor || !/^#[0-9a-f]{6}$/i.test(itemTextColorInput.value) ||
+      editor.style[editor.key] === itemTextColorInput.value) return;
+  editor.style[editor.key] = itemTextColorInput.value;
+  resetItemTextColor.disabled = false;
+  refresh();
+}
+itemTextColorInput.addEventListener("input", changeItemTextColor);
+itemTextColorInput.addEventListener("change", () => {
+  changeItemTextColor();
+  history.group = history.lastGroup = null;
+});
+resetItemTextColor.addEventListener("click", () => {
+  const item = selectedItem();
+  const editor = itemTextColorEditor(item);
+  if (!editor || editor.style[editor.key] == null) return;
+  delete editor.style[editor.key];
+  history.group = history.lastGroup = null;
+  syncItemTextColor(item);
+  refresh();
+});
 
 byId("expressway-part").addEventListener("change", event => {
   const item = selectedItem();
@@ -2653,6 +2838,13 @@ controls.size.addEventListener("input", () => {
   if (item.kind === "route") item.autoSize = false;
   if (item.kind === "text") syncTextLineGap(item);
   if (item.kind === "roadname") syncRoadNameMargin(item);
+  refresh();
+});
+controls.addressKanjiWeight.addEventListener("input", () => {
+  const item = selectedItem();
+  if (!item || !controls.addressKanjiWeight.valueAsNumber) return;
+  item.addressKanjiWeight = controls.addressKanjiWeight.valueAsNumber;
+  byId("address-kanji-weight-value").value = `${item.addressKanjiWeight}%`;
   refresh();
 });
 controls.size.addEventListener("blur", () => {
@@ -4199,7 +4391,9 @@ function ensureEditorFonts() {
     Promise.all([baseLatin, glyphResponse("arial-bold-glyphs.json").then(response => response.json())])
       .then(([bytes, data]) => applyArialGlyphs(parseFont(bytes), data)),
     loadHelveticaFace("helvetica-distance-digits.svg", "0123456789"),
-  ]).then(([japaneseResult, boldResult, regularResult, arialResult, distanceResult]) => {
+    fontBytes("AokanSapporoDigits-Regular.ttf").then(parseFont),
+  ]).then(([japaneseResult, boldResult, regularResult, arialResult, distanceResult, addressResult]) => {
+    setAddressDigitFont(addressResult.value);
     font = japaneseResult.value;
     bundledLatin.bold = boldResult.value;
     bundledLatin.regular = regularResult.value;

@@ -97,21 +97,22 @@ h1 { font-size: clamp(1.12rem, 2.1vw, 1.6rem); letter-spacing: .025em; }
 .reflection-dialog #reflection-help { color: #a6b2c4; font-size: .875rem; }
 .reflection-dialog #reflection-status:empty { display: none; }
 .reflection-stage { position: relative; min-height: 0; overflow: hidden; cursor: grab; touch-action: none; }
-.reflection-scene { position: absolute; inset: 0; display: grid; place-items: center; perspective: 1000px; pointer-events: none; }
+.reflection-scene { position: absolute; inset: 0; perspective: 1000px; perspective-origin: center; pointer-events: none; }
 .reflection-input { position: absolute; inset: 0; z-index: 1; cursor: inherit; touch-action: none; user-select: none; }
 .reflection-stage:focus:not(:focus-visible) { outline: none; }
 .reflection-stage:active { cursor: grabbing; }
-.reflection-board { position: relative; transform-style: preserve-3d; pointer-events: none; }
+.reflection-board { position: absolute; top: 50%; left: 50%; translate: -50% -50%; transform-origin: center; transform-style: preserve-3d; pointer-events: none; }
 .reflection-board > * { position: absolute; inset: 0; width: 100%; height: 100%; }
 .reflection-views { margin: 0; }
 .reflection-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .reflection-settings [role="group"] { display: flex; gap: 4px; }
 .reflection-settings button[aria-pressed="true"] { background: #394962; border-color: #93a9ca; }
 .reflection-gloss { display: flex; align-items: center; gap: 6px; }
+.reflection-gloss[hidden] { display: none; }
+#reflection-rust { width: auto; min-height: 32px; color: #edf2fb; background: #192330; border-color: #465568; }
 .reflection-gloss input { width: clamp(65px, 8vw, 120px); min-height: 24px; padding: 0; accent-color: #a2b8df; }
 #reflection-face { backface-visibility: hidden; }
-.reflection-board .metal-walls { transform-style: preserve-3d; }
-.metal-walls > span { position: absolute; transform-origin: 0 0; }
+.reflection-rim { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .reflection-board :is(.steel-channel, .steel-bolt) { right: auto; bottom: auto; }
 .steel-channel { transform-style: preserve-3d; }
 .steel-channel > span { position: absolute; background: linear-gradient(110deg, #87949d, #59656e 58%, #9da8af); }
@@ -251,7 +252,7 @@ h3 { font-size: 1rem; }
 .stage.drawing-road svg, .stage.drawing-road:not(.placing-figure) svg * { cursor: crosshair; }
 .stage.cutting-road svg .text-target { cursor: crosshair; }
 .stage.drawing-road svg { touch-action: none; }
-.road-sketch { fill: none; stroke: #fff; stroke-width: 120; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.road-sketch { fill: none; stroke: #fff; stroke-width: var(--draft-road-width, 120); stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 .placement-guide { stroke: #8ee8ff; stroke-width: 3; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; pointer-events: none; }
 .placement-guide.snapped { stroke: #ffe07a; }
 .placement-vertex { stroke: #8ee8ff; stroke-width: 2; vector-effect: non-scaling-stroke; pointer-events: all; }

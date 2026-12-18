@@ -340,7 +340,7 @@ function drawingPlace(id, place, roman, x, y, size = 100, lineGap = 60) {
 
 const drawingLabel = (id, place, x, y, height) => signLabel(id, place, x, y, height / 1.5);
 const plaque = y => ({
-  id: "street-name", kind: "roadname", place: "明治通り",
+  id: "street-name", kind: "roadname", place: "石狩街道",
   x: 1500, y: Math.round(y + 62.5 * 300 / 195), size: 300 / 195 * 100, roadLength: 1200 * 195 / 300,
   roadnameDrawing: "advance-roadname",
 });
@@ -591,7 +591,7 @@ for (const [rows, width, height] of [
 ]) {
   const id = `drawing-106-a-${rows}r-${width}`;
   const rowNames = rows === 2
-    ? width === 2200 ? [["銀座", "Ginza", "30km"], ["新宿", "Shinjuku", "50km"]]
+    ? width === 2200 ? [["琴似", "Ginza", "30km"], ["石山", "Shinjuku", "50km"]]
       : [["日本橋", "Nihonbashi", "30km"], ["日比谷", "Hibiya", "50km"]]
     : b31Names(width);
   const b28 = rows === 2 && width === 2800;
@@ -623,8 +623,8 @@ for (const [rows, width, height] of [
 }
 function b31Names(width) {
   return width === 2200
-    ? [["銀座", "Ginza", "30km"], ["新宿", "Shinjuku", "12km"], ["上野", "Ueno", "50km"]]
-    : [["日本橋", "Nihonbashi", "30km"], ["銀座", "Ginza", "12km"], ["日比谷", "Hibiya", "50km"]];
+    ? [["琴似", "Ginza", "30km"], ["石山", "Shinjuku", "12km"], ["上野", "Ueno", "50km"]]
+    : [["日本橋", "Nihonbashi", "30km"], ["琴似", "Ginza", "12km"], ["日比谷", "Hibiya", "50km"]];
 }
 
 // 16-101 through 16-112. Two sheets use B-27 and two use B-36.
@@ -654,7 +654,7 @@ for (const [page, model, width, height, left, pitch, routeX, counts, digits, fra
   const topByRow = rows === 2 ? (framed ? [105, 760] : [115, 775])
     : framed ? [90, 710, 1360] : [105, 745, 1385];
   const samples = {
-    2: [["銀座", "Ginza"], ["新宿", "Shinjuku"], ["上野", "Ueno"]],
+    2: [["琴似", "Ginza"], ["石山", "Shinjuku"], ["上野", "Ueno"]],
     3: [["日本橋", "Nihonbashi"], ["日比谷", "Hibiya"], ["千駄木", "Sendagi"]],
   };
   const items = [{ id: "route-national", kind: "route", route: "national", number: "12", x: routeX,
@@ -684,7 +684,16 @@ for (const [page, model, width, height, left, pitch, routeX, counts, digits, fra
     layoutReference: `106-a-page-${page}-layout`, lineFrame: { ...frames.line, inset: 22.5, radius: 13, strokeWidth: 15 } });
 }
 for (const template of Object.values(templates)) {
-  if (template.distanceLayout && !template.distanceLayout.model) template.distanceLayout.legacy = true;
+  if (!template.distanceLayout || template.distanceLayout.model) continue;
+  template.distanceLayout.legacy = true;
+  // Apply the 106-A distance proportions to older board sizes without a dedicated sheet.
+  if (!template.layoutReference) {
+    template.textLayouts = Object.fromEntries(template.layouts.cross.items.filter(item => item.distanceUnitRight).map(item => {
+      const top = item.y - 150;
+      const unitLeft = item.x - 240;
+      return [item.id, { ja: [[unitLeft - 30 - 345, top, 345, 300], [unitLeft, top + 150, 240, 150]], split: "metric" }];
+    }));
+  }
 }
 templates["drawing-106-a-b22"] = {
   ...templates["drawing-106-a-2r-2200"], archived: true, hideInStart: true,
@@ -806,8 +815,63 @@ for (const h of [100, 200]) {
     Object.assign(templates[id], { boardColor: "#ffffff", capsuleModule: h,
       archived: h !== 100 || n !== 5, hideInStart: h === 100 && n !== 5,
       ...(n === 5 && h === 100 ? { name: "著名地点（114-B）" } : {}),
+      // The five-character sheet is available for comparison. All counts share the same renderer.
       ...(n === 5 ? { layoutReference: "114-b-layout", referenceCharacterCount: 5 } : {}) });
   }
+}
+
+const roundedLandmark = templates["drawing-114-b-100-5"];
+const roundedLandmarkLayout = roundedLandmark.layouts.cross;
+dimensionedTemplate("drawing-114-b-rect", "114-B", "著名地点（114-B・四角型）",
+  roundedLandmark.width, roundedLandmark.height, undefined,
+  roundedLandmarkLayout.items.map(item => ({ ...item })),
+  ...roundedLandmarkLayout.arrowSpecs.map((spec, index) => ({ ...spec, points: roundedLandmarkLayout.arrows[index] })));
+Object.assign(templates["drawing-114-b-rect"], {
+  boardColor: roundedLandmark.boardColor,
+  rectangularLandmarkModule: roundedLandmark.capsuleModule,
+  description: "四角型",
+});
+
+// Photo-based Sapporo intersection plate. The physical dimensions are estimates.
+templates["drawing-sapporo-address"] = {
+  code: "札幌市型", name: "交差点名（条丁目・日本語のみ）", description: "写真からの推定寸法",
+  width: 1200, height: 300, boardColor: "#ffffff", doubleSided: true, finish: "paint",
+  lineFrame: { ...frames.line, inset: 14, radius: 5, strokeWidth: 5 },
+  ...fixedLayout([drawingLabel("address", "北11東11", 600, 150, 198)]),
+  textLayouts: { address: { address: true, ja: [[75, 51, 1050, 198]] } },
+};
+
+// Bilingual signal plates, with independently editable direction pairs.
+for (const [variant, caption, labels] of [
+  ["regular", "細字", [["南19", "South19"], ["西8", "West 8"]]],
+  ["bold", "太字", [["北7", "North 7"], ["西2", "West 2"]]],
+  ["tall", "余白広め", [["北34", "North34"], ["東1", "East1"]]],
+]) {
+  const tall = variant === "tall";
+  const items = [], textLayouts = {};
+  labels.forEach(([place, roman], index) => {
+    const center = (tall ? [390, 912] : [330, 870])[index];
+    const span = index === 0 ? 556 : 360;
+    const item = drawingPlace(index === 0 ? "left" : "right", place, roman, center, tall ? 204 : 165, 100, tall ? 48 : 30);
+    item.latinFont = variant === "bold" ? "bold" : "regular";
+    items.push(item);
+    textLayouts[item.id] = tall ? {
+      signalAddress: true,
+      ja: [[center - span / 2, 98, span, 212]],
+      roman: [[center - span / 2, 358, span, 108]],
+      romanSpacing: 9,
+    } : {
+      signalAddress: true,
+      ja: [[center - 235, 47, 470, 240]],
+      roman: [[center - 239, 315, 478, 125]],
+    };
+  });
+  templates[`drawing-sapporo-address-${variant}`] = {
+    code: "札幌市型", name: `交差点名（英語併記・${caption}）`, description: "写真からの推定寸法",
+    width: 1200, height: tall ? 560 : 500, boardColor: "#ffffff",
+    lineFrame: { ...frames.line, inset: tall ? 26 : 22, radius: 19, strokeWidth: tall ? 9 : 5 },
+    ...fixedLayout(items), textLayouts,
+  };
 }
 
 // Sheet 16-61: the shaped plate and the route number have separate layers.
@@ -922,12 +986,16 @@ dimensionedTemplate("drawing-tunnel-name-b74", "トンネル名", "トンネル�
 
 dimensionedTemplate("drawing-roadside-station-b76", "道の駅", "道の駅（B-76）", 2700, 1100, 165, [
   drawingLabel("roadside-station-title", "道<size=90>の</size>駅", 1605, 300, 300),
-  drawingPlace("roadside-station-place", "三木", "Miki", 1475, 770),
+  drawingPlace("roadside-station-place", "七飯", "Nanae", 1475, 770),
   drawingLabel("roadside-station-distance", "2Km", 2300, 805, 220),
   { id: "roadside-station-icon", kind: "roadside", x: 495, y: 550, size: 240 },
 ], signRule("roadside-station-title-rule", [945, 410], [1935, 410]),
    landmarkArrowPart("straight", [[2325, 605], [2325, 125]], 300, true));
-templates["drawing-roadside-station-b76"].lineFrame = { ...frames.line, inset: 35, radius: 24, strokeWidth: 12 };
+Object.assign(templates["drawing-roadside-station-b76"], {
+  boardColor: "#ffffff",
+  invertRoadsidePictogram: true,
+  lineFrame: { ...frames.line, inset: 35, radius: 24, strokeWidth: 12 },
+});
 const tunnelSymbol = [
   [["M",0,240],["L",0,112],["C",0,32,76,0,150,0],["C",224,0,300,32,300,112],
     ["L",300,270],["L",0,270],["L",0,250],["L",275,260],["L",275,190],["L",0,216],["Z"]],
@@ -1019,11 +1087,9 @@ for (const [id, template] of Object.entries(templates)) {
   for (const item of template.layouts.cross.items) {
     const profile = layouts[item.id];
     if (!profile) continue;
-    // The two five-character 114-B plates share a drawing at different scales.
-    const factor = template.capsuleModule ? template.capsuleModule / 100 : 1;
     item.drawingTextPreset = `${id}/${item.id}`;
     drawingTextProfiles[item.drawingTextPreset] = {
-      ...profile, factor, x: item.x, y: item.y, size: item.size, spacing: item.spacing,
+      ...profile, factor: 1, x: item.x, y: item.y, size: item.size, spacing: item.spacing,
       lineGap: item.lineGap,
     };
   }

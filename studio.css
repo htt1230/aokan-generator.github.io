@@ -1,4 +1,5 @@
 /* The sign artwork and export SVG use their own colours and type. */
+.ui-fonts-loading .studio { visibility: hidden; }
 .studio {
   --blue: #1558c7;
   --ink: #162b45;
@@ -104,17 +105,24 @@
   color: var(--landing-ink, #fff);
 }
 .showcase:not([hidden]) + .start-heading { margin-top: clamp(18px, 4vh, 40px); }
-.showcase::before {
+.showcase::before, .showcase::after {
   content: "";
   position: absolute;
   z-index: 1;
+  pointer-events: none;
+}
+.showcase::before {
   inset: 0 0 auto;
   height: clamp(72px, 15dvh, 150px);
-  pointer-events: none;
   background: linear-gradient(to bottom,
     var(--landing-background, #0c213d) 8%,
     color-mix(in srgb, var(--landing-background, #0c213d) 70%, transparent) 43%,
     transparent);
+}
+.showcase::after {
+  inset: auto 0 0;
+  height: clamp(28px, 6dvh, 64px);
+  background: linear-gradient(to top, var(--landing-background, #0c213d), transparent);
 }
 #start-title { scroll-margin-block-start: 16px; }
 @media (min-width: 781px) {
@@ -142,7 +150,7 @@
   position: relative; min-width: 0; height: calc(var(--showcase-scene-height) * var(--showcase-scale));
   container-type: inline-size;
   perspective: max(1800px, 240dvh);
-  perspective-origin: 51% 50%;
+  perspective-origin: 50% 50%;
   opacity: 1;
   transition: opacity .5s ease;
 }
@@ -153,7 +161,8 @@
     content: "";
     position: absolute;
     z-index: 2;
-    inset: 0 70% 0 -36%;
+    /* The tilted plate and its shadow can extend past the scene's box. */
+    inset: -12% 70% -16% -36%;
     pointer-events: none;
     background: linear-gradient(90deg,
       var(--landing-background, #0c213d) 36%,
@@ -220,11 +229,8 @@
 .showcase-art, .showcase-art > :is(img, svg) { display: block; width: 100%; height: 100%; }
 .showcase-gloss {
   position: absolute; inset: 0;
+  width: 100%; height: 100%;
   pointer-events: none;
-  opacity: var(--showcase-reflection, 0);
-  background:
-    radial-gradient(ellipse 23% 33% at var(--showcase-light-x, 52%) var(--showcase-light-y, 48%), rgb(245 251 255 / 72%), rgb(222 240 255 / 24%) 42%, transparent 100%),
-    radial-gradient(ellipse 54% 29% at var(--showcase-light-x, 52%) var(--showcase-light-y, 48%), rgb(207 246 222 / 35%), rgb(168 212 255 / 25%) 46%, rgb(198 174 229 / 13%) 72%, transparent 100%);
 }
 .showcase-back { position: absolute; inset: 0; transform-style: preserve-3d; }
 .showcase-back > * { position: absolute; }
@@ -351,13 +357,16 @@
 }
 .studio .stage {
   --canvas-inset: clamp(15px, 4cqw, 44px);
-  position: absolute; inset: 0; min-width: 0; min-height: 0; padding: 0;
+  position: absolute; inset: 0; width: auto; height: auto; min-width: 0; min-height: 0; margin: 0; padding: 0;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   background: radial-gradient(#bac7d776 .8px, transparent 1px) 50% 50% / 18px 18px;
 }
 .studio .stage > svg {
-  transform: translate(var(--view-x, 0px), var(--view-y, 0px));
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(calc(-50% + var(--view-x, 0px)), calc(-50% + var(--view-y, 0px)));
   touch-action: none;
   width: calc(max(1px, min(100cqw - 2 * var(--canvas-inset), (100cqh - 2 * var(--canvas-inset)) * var(--board-ratio,1))) * var(--zoom));
   max-height: none; height: auto; outline: none; filter: drop-shadow(0 5px 10px #112b4b30);
@@ -375,6 +384,10 @@
 .active-tool strong { flex-shrink: 0; }
 .studio .active-tool button { margin-left: auto; color: white; background: var(--blue); min-height: 30px; }
 #draw-draft-controls .tool-operations { display: flex; gap: 5px; margin: 0 0 0 auto; border: 0; padding: 0; }
+#draw-draft-controls { flex-wrap: wrap; }
+.draft-board-size, .draft-board-size label { display: flex; align-items: center; gap: 6px; }
+.draft-board-size label { white-space: nowrap; }
+.draft-board-size input { width: 5.5em; min-height: 30px; padding: 4px; }
 #draw-draft-controls button { width: auto; min-height: 34px; white-space: nowrap; }
 .studio .preview-caption { flex: none; flex-wrap: nowrap; gap: 10px; position: relative; min-height: 48px; padding: 6px 12px; font-size: 12px; }
 .studio .sign-code { background: #ebf2fc; color: var(--blue); font-size: 12px; white-space: nowrap; }
@@ -489,7 +502,14 @@
   .typography-details:not(:has(label:not([hidden]))),
   #text-box-fields[hidden] + .box-style-details
 ) { display: none; }
-.studio .typography-details :is(#item-latin-font-field,#letter-spacing-field) { grid-column: 1/-1; }
+.studio .typography-details :is(#item-latin-font-field,#letter-spacing-field,label:has(#line-gap)) { grid-column: 1/-1; }
+.type-property-label { display: flex; align-items: center; gap: 7px; }
+.type-property-label .ui-icon {
+  width: 22px; height: 22px; padding: 2px; border-radius: 4px; color: #1558c7; background: #edf4ff;
+}
+.item-text-color-field { display: flex; align-items: end; gap: 8px; }
+.item-text-color-field label { flex: 1; }
+.studio .item-text-color-field button { min-height: 36px; white-space: nowrap; }
 .studio .editor-pages #text-box-fields > label { grid-column: auto; }
 .studio .editor-pages #text-box-fields > #text-box-auto-fit-label { grid-column: 1/-1; }
 .studio .editor-pages .layer-section { border: 0; }

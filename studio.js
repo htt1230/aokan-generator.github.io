@@ -1,4 +1,4 @@
-import { buildSteelBack, lightSteelBack } from "./sign-output.js";
+import { buildSteelBack, createReflectiveOverlay, lightSteelBack } from "./sign-output.js";
 
 const get = id => document.getElementById(id);
 const icons = {
@@ -10,6 +10,7 @@ const icons = {
   download: "M12 3v12m-5-5 5 5 5-5M3 16v5h18v-5",
   search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6",
   book: "M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1Zm0 0v14",
+  image: "M3 4h18v16H3ZM3 16l5-5 4 4 3-3 6 6M16 8h.01",
   pointer: "M4 3 20 13l-7 1 4 6-3 2-4-7-5 5Z",
   hand: "M8 12V5a1.5 1.5 0 0 1 3 0v6-8a1.5 1.5 0 0 1 3 0v8-6a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v7q0 7-7 7-4 0-6-3l-4-6q-1-3 2-2l3 3Z",
   multi: "M8 3H3v5m0 4v5h5M12 3h5v5M10 10h11v11H10Z",
@@ -19,6 +20,9 @@ const icons = {
   panelRight: "M3 4h18v16H3Zm12 0v16",
   plus: "M12 3v18M3 12h18",
   sliders: "M3 7h4m4 0h10M7 5h4v4H7Zm-4 12h10m4 0h4m-8-2h4v4h-4Z",
+  letterSpacing: "M2 12 5 4l3 8M3 9h4m9 3 3-8 3 8m-5-3h4M8 18h8m-6-2-2 2 2 2m4-4 2 2-2 2",
+  lineSpacing: "M3 4h18M3 20h18m-9-13v10m-2-8 2-2 2 2m-4 6 2 2 2-2",
+  textWidth: "M3 4v16M21 4v16M6 12h12m-9-3-3 3 3 3m6-6 3 3-3 3",
   layers: "m12 2 10 5-10 5L2 7Zm-10 10 10 5 10-5M2 17l10 5 10-5",
   board: "M2 4h20v14H2Zm5 14v4m10-4v4",
   expand: "M9 3H3v6m12-6h6v6M3 15v6h6m6 0h6v-6",
@@ -60,9 +64,10 @@ const groups = [
     ["add-landmark-arrow", "著名地点の矢印", "landmark"],
   ]],
   ["symbol", "標識・マーク", [
-    ["add-route", "路線番号", "12", "国道 道道"], ["add-roadname", "道路通称名", "明治通り"],
+    ["add-route", "路線番号", "12", "国道 道道"], ["add-roadname", "道路通称名", "石狩街道"],
     ["add-expressway", "高速道路", "E5"], ["add-noentry", "進入禁止", "−", "通行禁止"],
     ["add-from-catalog", "PDF標識", "book", "一覧"],
+    ["add-image", "画像を貼り付け", "image", "写真 画像取り込み PNG JPEG WebP SVG"],
   ]],
   ["symbol", "施設・交通", [
     ["add-train", "鉄道", null, "電車 駅"], ["add-bus", "バス"], ["add-roadside-icon", "道の駅"],
@@ -177,19 +182,21 @@ export function setupLibrary(loadShowcaseSigns) {
   const artwork = get("showcase-art");
   const spin = get("showcase-spin");
   const backs = new Map();
-  let rear;
+  let rear, drawReflection;
   const frontDuration = 3700;
   const backDuration = 2100;
+  const rearMidpoint = backDuration / 2;
   const frontEase = frontDuration / backDuration - 1;
   const startProgress = 0.27;
   const frontTravel = progress => progress + frontEase * Math.sin(2 * Math.PI * progress) / (2 * Math.PI);
   const startYaw = 180 * frontTravel(startProgress) - 90;
   let signs = [];
-  let selected;
+  let selected, nextSign;
   let frame, previousTime, surfaceLoading;
   let elapsed = frontDuration * startProgress;
   let backFacing = false;
   let lastBackDraw = -Infinity;
+  let lastReflectionDraw = -Infinity;
   let inView = false;
   let modelReady = false;
   let spinRequested = false;
@@ -206,23 +213,32 @@ export function setupLibrary(loadShowcaseSigns) {
       }
       return;
     }
-    if (selected && artwork.firstElementChild !== selected.artwork) {
-      const { width, height } = selected.template;
-      scene.style.setProperty("--showcase-board-ratio", width / height);
-      artwork.replaceChildren(selected.artwork);
-      showBack(width, height);
+    if (drawReflection && Math.abs(yaw) < 72 && time - lastReflectionDraw >= 1000 / 24) {
+      drawReflection(pitch, yaw);
+      lastReflectionDraw = time;
     }
-    const incidence = Math.hypot(pitch + 3, yaw - 2);
-    const returnLight = 0.12 + 0.88 * Math.exp(-Math.pow(incidence / 54, 1.7));
-    plate.style.setProperty("--showcase-light-x", `${52 - yaw * 0.58}%`);
-    plate.style.setProperty("--showcase-light-y", `${48 + pitch * 1.25}%`);
-    plate.style.setProperty("--showcase-reflection", returnLight);
   }
 
   function pickNextSign() {
     const choices = signs.filter(sign => sign !== selected);
-    if (!choices.length) return;
-    selected = choices[Math.floor(Math.random() * choices.length)];
+    return choices[Math.floor(Math.random() * choices.length)] ?? selected;
+  }
+
+  function stageArtwork(sign) {
+    if (sign && artwork.firstElementChild !== sign.artwork) artwork.replaceChildren(sign.artwork);
+  }
+
+  function activateSign(sign) {
+    selected = sign;
+    stageArtwork(sign);
+    if (!sign) return;
+    const ratio = sign.template.width / sign.template.height;
+    const next = backs.get(ratio);
+    scene.style.setProperty("--showcase-board-ratio", ratio);
+    if (next === rear) return;
+    if (rear) rear.element.hidden = true;
+    next.element.hidden = false;
+    rear = next;
   }
 
   function updateSurface(time) {
@@ -231,26 +247,46 @@ export function setupLibrary(loadShowcaseSigns) {
     previousTime = time;
     const targetRate = spinRequested ? 1.5 : 1;
     playbackRate += (targetRate - playbackRate) * (1 - Math.exp(-delta / 350));
-    elapsed += delta * playbackRate;
-    const duration = backFacing ? backDuration : frontDuration;
-    if (elapsed >= duration) {
-      elapsed -= duration;
-      backFacing = !backFacing;
-      // Keep the same artwork on both halves of a full turn.
-      if (!backFacing) {
-        pickNextSign();
-        spinRequested = false;
-      }
+    for (let remaining = delta; remaining > 0;) {
+      const step = Math.min(remaining, 12);
+      remaining -= step;
+      advanceTurn(step * playbackRate);
     }
-    const progress = elapsed / (backFacing ? backDuration : frontDuration);
-    // Match the front curve's speed at both edges to the steady rear speed.
-    const travel = backFacing ? progress : frontTravel(progress);
+    const travel = backFacing ? elapsed / backDuration : frontTravel(elapsed / frontDuration);
     const yaw = 180 * travel - 90;
     showSurface(yaw, time);
     frame = requestAnimationFrame(updateSurface);
   }
 
-  function showBack(width, height) {
+  function rotationRate(angle) {
+    const headings = [1, 2, 3, 4, 1];
+    const sector = (((angle % 360) + 360) % 360) / 90;
+    const index = Math.floor(sector);
+    const progress = sector - index;
+    const easing = progress ** 2 * (3 - 2 * progress);
+    return headings[index] + (headings[index + 1] - headings[index]) * easing;
+  }
+
+  function advanceTurn(delta) {
+    const duration = backFacing ? backDuration : frontDuration;
+    const travel = backFacing ? elapsed / duration : frontTravel(elapsed / duration);
+    const angle = 180 * travel + (backFacing ? 90 : -90);
+    elapsed += delta * rotationRate(angle);
+    if (backFacing && elapsed >= rearMidpoint && !nextSign) {
+      nextSign = pickNextSign();
+      stageArtwork(nextSign);
+    }
+    if (elapsed < duration) return;
+    elapsed -= duration;
+    backFacing = !backFacing;
+    if (!backFacing) {
+      activateSign(nextSign ?? selected);
+      nextSign = undefined;
+      spinRequested = false;
+    }
+  }
+
+  function prepareBack({ width, height }) {
     const ratio = width / height;
     if (!backs.has(ratio)) {
       const element = document.createElement("div");
@@ -262,19 +298,18 @@ export function setupLibrary(loadShowcaseSigns) {
       mask.getContext("2d").fillRect(0, 0, mask.width, mask.height);
       const layers = buildSteelBack(element, mask, { width, height });
       lightSteelBack(layers, pitch, 180, true, 0.28);
+      element.hidden = true;
+      plate.append(element);
       backs.set(ratio, { element, layers });
     }
-    const next = backs.get(ratio);
-    if (rear === next) return;
-    rear?.element.remove();
-    plate.append(next.element);
-    rear = next;
   }
 
   async function prepareShowcase() {
     signs = await loadShowcaseSigns();
-    pickNextSign();
+    for (const { template } of signs) prepareBack(template);
+    activateSign(pickNextSign());
     if (!selected) await artwork.querySelector("img")?.decode().catch(() => {});
+    drawReflection = createReflectiveOverlay(get("showcase-gloss"), 750, 560);
     showSurface(startYaw, performance.now());
     modelReady = Boolean(rear);
     scene.classList.remove("is-loading");
@@ -292,6 +327,8 @@ export function setupLibrary(loadShowcaseSigns) {
     if (motionPreference.matches) {
       elapsed = frontDuration * startProgress;
       backFacing = false;
+      nextSign = undefined;
+      stageArtwork(selected);
       spinRequested = false;
       playbackRate = 1;
       showSurface(startYaw, performance.now());
@@ -300,7 +337,7 @@ export function setupLibrary(loadShowcaseSigns) {
 
   spin.addEventListener("click", () => {
     if (motionPreference.matches) {
-      pickNextSign();
+      activateSign(pickNextSign());
       showSurface(startYaw, performance.now());
     } else {
       spinRequested = true;

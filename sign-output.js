@@ -121,29 +121,60 @@ function plateOutline({ width, height, plateArtwork, roadnameBase, capsuleModule
   }));
 }
 
-function buildMetalEdge(board, template, displayWidth) {
+function createMetalMesh(template, displayWidth) {
   const scale = displayWidth / template.width;
   const depth = Math.max(3, Math.min(12, Math.max(template.width, template.height) * scale * 0.013));
-  const outline = plateOutline(template).map(point => point.map(value => value * scale));
-  const walls = document.createElement("div");
-  walls.className = "metal-walls";
-  outline.forEach(([x, y], i) => {
-    const [nextX, nextY] = outline[(i + 1) % outline.length];
-    const length = Math.hypot(nextX - x, nextY - y);
-    if (length < 0.001) return;
-    const angle = Math.atan2(nextY - y, nextX - x);
-    const wall = document.createElement("span");
-    // A perpendicular face joins each contour edge at z=0 to the same edge at z=-depth.
-    Object.assign(wall.style, {
-      width: `${length + 0.25}px`, height: `${depth}px`, left: `${x}px`, top: `${y}px`,
-      transform: `rotateZ(${angle}rad) rotateX(-90deg)`,
-      backgroundColor: `hsl(210 10% ${43 + 9 * Math.cos(angle - 0.7)}%)`,
-    });
-    walls.append(wall);
+  const outline = plateOutline(template).filter(([x, y], i, points) => {
+    const [previousX, previousY] = points[(i + points.length - 1) % points.length];
+    return Math.hypot(x - previousX, y - previousY) * scale >= 0.001;
   });
-  board.querySelector(".metal-walls")?.remove();
-  board.prepend(walls);
-  return depth;
+  const centerX = template.width / 2, centerY = template.height / 2;
+  const vertices = outline.map(([x, y]) => [(x - centerX) * scale, (y - centerY) * scale]);
+  const winding = Math.sign(vertices.reduce((sum, [x, y], i) => {
+    const [nextX, nextY] = vertices[(i + 1) % vertices.length];
+    return sum + x * nextY - y * nextX;
+  }, 0));
+  const sides = vertices.map(([x, y], i) => {
+    const next = (i + 1) % vertices.length;
+    const [nextX, nextY] = vertices[next];
+    const angle = Math.atan2(nextY - y, nextX - x);
+    return { i, next, fill: `hsl(210 10% ${43 + 8 * winding * Math.cos(angle - 0.7)}%)` };
+  });
+  return { vertices, sides, depth, winding };
+}
+
+function projectMetalMesh(mesh, layer, width, height, perspective, zoom, pitch, yaw) {
+  const transform = new DOMMatrix().scaleSelf(zoom)
+    .rotateAxisAngleSelf(1, 0, 0, pitch).rotateAxisAngleSelf(0, 1, 0, yaw);
+  function project([x, y], z) {
+    const point = transform.transformPoint({ x, y, z });
+    const scale = perspective / Math.max(0.01, perspective - point.z);
+    return [width / 2 + point.x * scale, height / 2 + point.y * scale, point.z];
+  }
+  const front = mesh.vertices.map(vertex => project(vertex, 0));
+  const back = mesh.vertices.map(vertex => project(vertex, -mesh.depth));
+  const faces = [];
+  for (const { i, next, fill } of mesh.sides) {
+    const points = [front[i], front[next], back[next], back[i]];
+    const [a, b, , d] = points;
+    const cross = (b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0]);
+    if (cross * mesh.winding >= 0) continue;
+    const path = "M" + points.map(([x, y]) => `${x.toFixed(2)} ${y.toFixed(2)}`).join("L") + "Z";
+    const depth = points.reduce((sum, point) => sum + point[2], 0);
+    faces.push({ path, depth, fill });
+  }
+  faces.sort((a, b) => a.depth - b.depth);
+  // A single fill under the visible faces covers antialiasing seams at shared edges.
+  layer.firstElementChild.setAttribute("d", faces.map(face => face.path).join(""));
+  const shading = layer.lastElementChild;
+  while (shading.children.length < faces.length) {
+    shading.append(document.createElementNS("http://www.w3.org/2000/svg", "path"));
+  }
+  while (shading.children.length > faces.length) shading.lastElementChild.remove();
+  faces.forEach(({ path, fill }, i) => {
+    shading.children[i].setAttribute("d", path);
+    shading.children[i].setAttribute("fill", fill);
+  });
 }
 
 function galvanizedSheet(width, height) {
@@ -278,19 +309,29 @@ for (let k = 0; k < spectrum.length; k++) {
 }
 
 export function createReflectiveFace(canvas, bitmap, w, h, lightweight = false) {
-  canvas.width = w;
-  canvas.height = h;
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  context.drawImage(bitmap, 0, 0, w, h);
-  const original = context.getImageData(0, 0, w, h);
-  const display = context.createImageData(w, h);
-  const response = lightweight ? new Float32Array(w * h).fill(1) : filmTexture(w, h);
-  display.data.set(original.data);
+  return createReflectiveSurface(canvas, w, h, bitmap, lightweight);
+}
+
+export function createReflectiveOverlay(canvas, width, height) {
+  return createReflectiveSurface(canvas, width, height);
+}
+
+function createReflectiveSurface(canvas, width, height, bitmap, lightweight = false) {
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d", { willReadFrequently: Boolean(bitmap) });
+  let source;
+  if (bitmap) {
+    context.drawImage(bitmap, 0, 0, width, height);
+    source = context.getImageData(0, 0, width, height).data;
+  }
+  const display = context.createImageData(width, height);
+  const response = lightweight ? new Float32Array(width * height).fill(1) : filmTexture(width, height);
+  if (source) display.data.set(source);
 
   return function drawSurface(pitch, yaw, light = true, glossStrength = 1) {
     if (Math.abs(yaw) > 90) return;
-    const { width, height } = original;
-    const source = original.data, pixels = display.data;
+    const pixels = display.data;
     // Retroreflective film returns the beam toward its source. The return falls off
     // as the sheet turns away, and the white film returns more light than colored ink.
     const angle = Math.hypot(pitch + 3, yaw - 2);
@@ -305,16 +346,27 @@ export function createReflectiveFace(canvas, bitmap, w, h, lightweight = false) 
       const row = y / 22;
       const band = row - Math.floor(row) < 0.48 ? 1 : 0;
       for (let x = 0; x < width; x++, i += 4) {
-        if (!source[i + 3]) continue;
+        if (source && !source[i + 3]) continue;
         const dx = (x - centerX) / extent;
         const radius2 = dx * dx + dy * dy;
         const grain = response[i / 4];
-        const returnLight = beam * grain / (1 + 1.35 * radius2);
-        const gain = ambient + returnLight * (1.12 - 0.12 * band);
         const gloss = glossStrength * beam * (170 / (1 + 250 * radius2) ** 2 + 23 / (1 + 38 * radius2));
         const halo = beam * (0.18 + band * 0.82) * 97 /
           (1 + 95 * dy * dy + 18 * (dx + 0.18) ** 2);
         const hue = (Math.floor((dx * 4 + dy * 2.7 + phase + Math.floor(row) * 0.08) * 256) & 255) * 3;
+        if (!source) {
+          // Draw colored light and prism texture without sampling the vector artwork.
+          const strength = gloss + halo;
+          const tint = strength > 0 ? halo / strength : 0;
+          const film = 1 + (grain - 1) * 0.65;
+          pixels[i + 3] = Math.min(165, strength * film);
+          for (let channel = 0; channel < 3; channel++) {
+            pixels[i + channel] = 248 + (130 + 120 * spectrum[hue + channel] - 248) * tint;
+          }
+          continue;
+        }
+        const returnLight = beam * grain / (1 + 1.35 * radius2);
+        const gain = ambient + returnLight * (1.12 - 0.12 * band);
         const scatter = (grain - 1) * (12 + 75 * beam);
         for (let channel = 0; channel < 3; channel++) {
           pixels[i + channel] = source[i + channel] * gain + scatter +
@@ -326,23 +378,123 @@ export function createReflectiveFace(canvas, bitmap, w, h, lightweight = false) 
   };
 }
 
+// Sample in plate coordinates so that corrosion stays put when the view changes.
+function paintNoise(x, y) {
+  const ix = Math.floor(x), iy = Math.floor(y);
+  const u = x - ix, v = y - iy;
+  function hash(a, b) {
+    let n = Math.imul(a, 374761393) + Math.imul(b, 668265263);
+    n = Math.imul(n ^ (n >>> 13), 1274126177);
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+  }
+  const top = hash(ix, iy) * (1 - u) + hash(ix + 1, iy) * u;
+  const bottom = hash(ix, iy + 1) * (1 - u) + hash(ix + 1, iy + 1) * u;
+  return top * (1 - v) + bottom * v;
+}
+
+function weatherPaint(source, width, height, pattern) {
+  const aged = pattern === "aged";
+  const bolts = aged || pattern === "bolts";
+  const edges = aged || pattern === "edge";
+  const clamp = n => Math.min(1, Math.max(0, n));
+  const roughness = new Float32Array(width * height);
+  for (let y = 0, i = 0; y < height; y++) {
+    const py = (y + 0.5) * 300 / height;
+    for (let x = 0; x < width; x++, i++) {
+      const px = (x + 0.5) * 1200 / width;
+      const grain = paintNoise(px, py) - 0.5;
+      const patch = paintNoise(px / 41, py / 31) - 0.5;
+      const pits = paintNoise(px / 6, py / 5) - 0.5;
+      const noise = patch * 0.9 + pits * 0.65 + grain * 0.45;
+      let rust = 0, stain = 0;
+      if (edges) {
+        const edge = Math.min(px, 1200 - px, py, (300 - py) * 0.7);
+        const depth = (aged ? 19 : 9) * (noise + (aged ? 0.35 : 0.1)) - edge;
+        rust = clamp(0.5 + depth / 3);
+        stain = clamp(0.55 + depth / 16);
+        if (aged) rust = Math.max(rust, clamp((noise - 0.62) * 6));
+      }
+      if (bolts) {
+        const dx = px - (px < 600 ? 364 : 900);
+        const dy = py - (py < 149 ? 92 : 191);
+        const radius = Math.hypot(dx, dy);
+        const run = Math.abs(dx + 4 * pits + 5 * patch);
+        const streak = clamp(1 - run / 12) * clamp((py - 87) / 16) * (1 - Math.max(0, dy) / 145);
+        stain = Math.max(stain, streak, clamp(1 - radius / 30 + noise * 0.4));
+        rust = Math.max(rust, clamp((13 - radius) / 5 + noise), clamp((streak - 0.65 + noise * 0.4) * 2));
+      }
+      roughness[i] = 1 - 0.88 * rust - 0.1 * stain;
+      const tone = 1 + grain * 0.04 + patch * (aged ? 0.11 : 0.035);
+      const oxide = 95 + 92 * grain + 80 * pits - 30 * rust;
+      for (let c = 0; c < 3; c++) {
+        const paint = source[i * 4 + c] * (tone - stain * (0.21 + 0.14 * c) - (aged ? c * 0.035 : 0));
+        source[i * 4 + c] = paint * (1 - rust) + oxide * (c === 0 ? 1 : c === 1 ? 0.52 : 0.28) * rust;
+      }
+    }
+  }
+  return roughness;
+}
+
+function paintedFaces(bitmap, width, height, pattern) {
+  const base = document.createElement("canvas");
+  base.width = width;
+  base.height = height;
+  const context = base.getContext("2d");
+  context.drawImage(bitmap, 0, 0, width, height);
+  const source = context.getImageData(0, 0, width, height).data;
+  const roughness = weatherPaint(source, width, height, pattern);
+  return canvas => {
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    const image = ctx.createImageData(width, height);
+    const pixels = image.data;
+    return (pitch, yaw, light, gloss) => {
+      if (Math.abs(yaw) > 90) return;
+      const diffuse = 0.52 + (light ? 0.31 : 0.07) * Math.cos(yaw * Math.PI / 180) * Math.cos(pitch * Math.PI / 180);
+      const centerX = width * (0.55 - yaw / 52);
+      const centerY = height * 0.42 + width * pitch / 58;
+      for (let y = 0, i = 0; y < height; y++) {
+        const dy = (y - centerY) / width;
+        for (let x = 0; x < width; x++, i += 4) {
+          const dx = (x - centerX) / width;
+          const sheen = (light ? 43 : 12) * gloss * roughness[i / 4] / (1 + 10 * dx * dx + 24 * dy * dy) ** 2;
+          for (let c = 0; c < 3; c++) pixels[i + c] = source[i + c] * diffuse + sheen;
+          pixels[i + 3] = source[i + 3];
+        }
+      }
+      ctx.putImageData(image, 0, 0);
+    };
+  };
+}
+
 function setupReflection(get) {
   const dialog = get("reflection-dialog"), stage = get("reflection-stage"), face = get("reflection-face");
   const board = get("reflection-board");
   const scene = get("reflection-scene"), input = get("reflection-input");
+  const rim = get("reflection-rim");
   const light = get("reflection-light"), status = get("reflection-status");
   const qualityButton = get("reflection-quality"), lightweightButton = get("reflection-lightweight");
   const frontGloss = get("reflection-front-gloss"), backGloss = get("reflection-back-gloss");
+  const rust = get("reflection-rust");
+  rust.addEventListener("change", () => {
+    if (bitmap && plate.finish === "paint") prepareFace();
+  });
   let pitch = 0, yaw = 0, drag, drawFace, frame, lightingTimer;
   let generation = 0;
   let ratio = 1;
-  let backLayers, bitmap, plate;
+  let backLayers, bitmap, plate, mesh, drawReverse;
+  const reverse = document.createElement("canvas");
+  reverse.style.backfaceVisibility = "hidden";
+  reverse.style.transform = "translateZ(var(--plate-back-z)) rotateY(180deg)";
+  let perspective = 1000;
   let zoom = 1, lightweight = false;
 
   function updatePerspective(width) {
     const height = width / ratio;
     const nearEdgeRoom = zoom * Math.hypot(width, height) * 0.72;
-    scene.style.perspective = `${Math.max(1000, width * 1.8, height * 1.8, nearEdgeRoom)}px`;
+    perspective = Math.max(1000, width * 1.8, height * 1.8, nearEdgeRoom);
+    scene.style.perspective = `${perspective}px`;
   }
 
   function resizeFace() {
@@ -351,9 +503,9 @@ function setupReflection(get) {
     board.style.height = `${width / ratio}px`;
     updatePerspective(width);
     if (bitmap && plate && width > 0) {
-      const depth = buildMetalEdge(board, plate, width);
-      board.style.setProperty("--plate-back-z", `${-depth}px`);
-      backLayers ??= buildSteelBack(board, bitmap, plate);
+      mesh = createMetalMesh(plate, width);
+      board.style.setProperty("--plate-back-z", `${-mesh.depth}px`);
+      if (!plate.doubleSided) backLayers ??= buildSteelBack(board, bitmap, plate);
       update();
     }
   }
@@ -362,6 +514,7 @@ function setupReflection(get) {
   function draw() {
     frame = undefined;
     board.style.transform = `scale(${zoom}) rotateX(${pitch}deg) rotateY(${yaw}deg)`;
+    if (mesh) projectMetalMesh(mesh, rim, stage.clientWidth, stage.clientHeight, perspective, zoom, pitch, yaw);
   }
 
   function drawLighting() {
@@ -371,6 +524,7 @@ function setupReflection(get) {
       lightSteelBack(backLayers, pitch, yaw, light.checked, backGloss.valueAsNumber / 100);
     }
     drawFace?.(pitch, yaw, light.checked, frontGloss.valueAsNumber / 50);
+    drawReverse?.(pitch, yaw < 0 ? yaw + 180 : yaw - 180, light.checked, backGloss.valueAsNumber / 50);
   }
 
   function update(updateLighting = true) {
@@ -387,7 +541,15 @@ function setupReflection(get) {
   function prepareFace() {
     const scale = lightweight ? 0.4 : 1;
     const w = Math.max(1, Math.round(bitmap.width * scale)), h = Math.max(1, Math.round(bitmap.height * scale));
-    drawFace = createReflectiveFace(face, bitmap, w, h, lightweight);
+    const createFace = plate.finish === "paint" ? paintedFaces(bitmap, w, h, rust.value)
+      : canvas => createReflectiveFace(canvas, bitmap, w, h, lightweight);
+    drawFace = createFace(face);
+    if (plate.doubleSided) {
+      drawFace(0, 0, light.checked, frontGloss.valueAsNumber / 50);
+      board.append(reverse);
+      drawReverse = createFace(reverse);
+      drawReverse(0, 0, light.checked, backGloss.valueAsNumber / 50);
+    }
     update();
   }
 
@@ -404,6 +566,7 @@ function setupReflection(get) {
   async function openReflection(template, createSvg) {
     if (dialog.open) return;
     const version = ++generation;
+    get("reflection-rust-control").hidden = template.finish !== "paint";
     const { width, height } = template;
     const scale = 1200 / Math.max(width, height);
     ratio = width / height;
@@ -423,8 +586,8 @@ function setupReflection(get) {
       await rasterize(artwork, surface, w, h);
       if (version !== generation || !dialog.open) return;
       bitmap = surface;
-      prepareFace();
       plate = template;
+      prepareFace();
       resizeFace();
       board.hidden = false;
       status.textContent = "";
@@ -439,7 +602,10 @@ function setupReflection(get) {
     clearTimeout(lightingTimer);
     lightingTimer = undefined;
     drawFace = null;
-    backLayers = bitmap = plate = null;
+    drawReverse = backLayers = bitmap = plate = null;
+    mesh = null;
+    rim.firstElementChild.removeAttribute("d");
+    rim.lastElementChild.replaceChildren();
     board.replaceChildren(face);
   });
   light.addEventListener("change", update);
