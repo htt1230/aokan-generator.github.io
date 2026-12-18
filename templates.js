@@ -591,7 +591,7 @@ for (const [rows, width, height] of [
 ]) {
   const id = `drawing-106-a-${rows}r-${width}`;
   const rowNames = rows === 2
-    ? width === 2200 ? [["琴似", "Ginza", "30km"], ["石山", "Shinjuku", "50km"]]
+    ? width === 2200 ? [["琴似", "Kotoni", "30km"], ["石山", "Ishiyama", "50km"]]
       : [["日本橋", "Nihonbashi", "30km"], ["日比谷", "Hibiya", "50km"]]
     : b31Names(width);
   const b28 = rows === 2 && width === 2800;
@@ -623,8 +623,8 @@ for (const [rows, width, height] of [
 }
 function b31Names(width) {
   return width === 2200
-    ? [["琴似", "Ginza", "30km"], ["石山", "Shinjuku", "12km"], ["上野", "Ueno", "50km"]]
-    : [["日本橋", "Nihonbashi", "30km"], ["琴似", "Ginza", "12km"], ["日比谷", "Hibiya", "50km"]];
+    ? [["琴似", "Kotoni", "30km"], ["石山", "Ishiyama", "12km"], ["上野", "Ueno", "50km"]]
+    : [["日本橋", "Nihonbashi", "30km"], ["琴似", "Kotoni", "12km"], ["日比谷", "Hibiya", "50km"]];
 }
 
 // 16-101 through 16-112. Two sheets use B-27 and two use B-36.
@@ -654,7 +654,7 @@ for (const [page, model, width, height, left, pitch, routeX, counts, digits, fra
   const topByRow = rows === 2 ? (framed ? [105, 760] : [115, 775])
     : framed ? [90, 710, 1360] : [105, 745, 1385];
   const samples = {
-    2: [["琴似", "Ginza"], ["石山", "Shinjuku"], ["上野", "Ueno"]],
+    2: [["琴似", "Kotoni"], ["石山", "Ishiyama"], ["上野", "Ueno"]],
     3: [["日本橋", "Nihonbashi"], ["日比谷", "Hibiya"], ["千駄木", "Sendagi"]],
   };
   const items = [{ id: "route-national", kind: "route", route: "national", number: "12", x: routeX,
@@ -837,8 +837,14 @@ templates["drawing-sapporo-address"] = {
   code: "札幌市型", name: "交差点名（条丁目・日本語のみ）", description: "写真からの推定寸法",
   width: 1200, height: 300, boardColor: "#ffffff", doubleSided: true, finish: "paint",
   lineFrame: { ...frames.line, inset: 14, radius: 5, strokeWidth: 5 },
-  ...fixedLayout([drawingLabel("address", "北11東11", 600, 150, 198)]),
-  textLayouts: { address: { address: true, ja: [[75, 51, 1050, 198]] } },
+  ...fixedLayout([
+    { ...drawingLabel("address-left", "北1", 315, 150, 213), dx: 27.87, figureScale: 0.95383 },
+    { ...drawingLabel("address-right", "東11", 890, 150, 213), dx: -6.63, figureScale: 0.95383 },
+  ]),
+  textLayouts: {
+    "address-left": { address: true, addressColumns: true, ja: [[70, 43.5, 490, 213]] },
+    "address-right": { address: true, addressColumns: true, ja: [[645, 43.5, 490, 213]] },
+  },
 };
 
 // Bilingual signal plates, with independently editable direction pairs.
@@ -856,12 +862,12 @@ for (const [variant, caption, labels] of [
     item.latinFont = variant === "bold" ? "bold" : "regular";
     items.push(item);
     textLayouts[item.id] = tall ? {
-      signalAddress: true,
+      signalAddress: true, addressColumns: true,
       ja: [[center - span / 2, 98, span, 212]],
       roman: [[center - span / 2, 358, span, 108]],
       romanSpacing: 9,
     } : {
-      signalAddress: true,
+      signalAddress: true, addressColumns: true,
       ja: [[center - 235, 47, 470, 240]],
       roman: [[center - 239, 315, 478, 125]],
     };
@@ -1081,6 +1087,10 @@ for (const id of [
 ]) templates[id].archived = true;
 
 export const drawingTextProfiles = Object.create(null);
+// Keep the original layout for saved single-line names that are not direction pairs.
+drawingTextProfiles["drawing-sapporo-address/address"] = {
+  address: true, ja: [[75, 51, 1050, 198]], factor: 1, x: 600, y: 150, size: 132,
+};
 for (const [id, template] of Object.entries(templates)) {
   const layouts = template.textLayouts ?? drawingTextLayouts[template.layoutReference];
   if (!layouts) continue;

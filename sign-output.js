@@ -435,7 +435,7 @@ function weatherPaint(source, width, height, pattern) {
   return roughness;
 }
 
-function paintedFaces(bitmap, width, height, pattern) {
+function paintedFaces(bitmap, width, height, pattern, reflections) {
   const base = document.createElement("canvas");
   base.width = width;
   base.height = height;
@@ -449,6 +449,11 @@ function paintedFaces(bitmap, width, height, pattern) {
     const ctx = canvas.getContext("2d");
     const image = ctx.createImageData(width, height);
     const pixels = image.data;
+    if (!reflections) {
+      pixels.set(source);
+      ctx.putImageData(image, 0, 0);
+      return null;
+    }
     return (pitch, yaw, light, gloss) => {
       if (Math.abs(yaw) > 90) return;
       const diffuse = 0.52 + (light ? 0.31 : 0.07) * Math.cos(yaw * Math.PI / 180) * Math.cos(pitch * Math.PI / 180);
@@ -474,6 +479,7 @@ function setupReflection(get) {
   const scene = get("reflection-scene"), input = get("reflection-input");
   const rim = get("reflection-rim");
   const light = get("reflection-light"), status = get("reflection-status");
+  const reflections = get("reflection-enabled");
   const qualityButton = get("reflection-quality"), lightweightButton = get("reflection-lightweight");
   const frontGloss = get("reflection-front-gloss"), backGloss = get("reflection-back-gloss");
   const rust = get("reflection-rust");
@@ -522,7 +528,8 @@ function setupReflection(get) {
     lightingTimer = undefined;
     if (drag && zoom >= 2) return;
     if (backLayers) {
-      lightSteelBack(backLayers, pitch, yaw, light.checked, backGloss.valueAsNumber / 100);
+      if (reflections.checked) lightSteelBack(backLayers, pitch, yaw, light.checked, backGloss.valueAsNumber / 100);
+      else lightSteelBack(backLayers, 0, 180, false, 0);
     }
     drawFace?.(pitch, yaw, light.checked, frontGloss.valueAsNumber / 50);
     drawReverse?.(pitch, yaw < 0 ? yaw + 180 : yaw - 180, light.checked, backGloss.valueAsNumber / 50);
@@ -542,14 +549,20 @@ function setupReflection(get) {
   function prepareFace() {
     const scale = lightweight ? 0.4 : 1;
     const w = Math.max(1, Math.round(bitmap.width * scale)), h = Math.max(1, Math.round(bitmap.height * scale));
-    const createFace = plate.finish === "paint" ? paintedFaces(bitmap, w, h, rust.value)
-      : canvas => createReflectiveFace(canvas, bitmap, w, h, lightweight);
+    const createFace = plate.finish === "paint" ? paintedFaces(bitmap, w, h, rust.value, reflections.checked)
+      : canvas => {
+        if (reflections.checked) return createReflectiveFace(canvas, bitmap, w, h, lightweight);
+        canvas.width = w;
+        canvas.height = h;
+        canvas.getContext("2d").drawImage(bitmap, 0, 0, w, h);
+        return null;
+      };
     drawFace = createFace(face);
     if (plate.doubleSided) {
-      drawFace(0, 0, light.checked, frontGloss.valueAsNumber / 50);
+      drawFace?.(0, 0, light.checked, frontGloss.valueAsNumber / 50);
       board.append(reverse);
       drawReverse = createFace(reverse);
-      drawReverse(0, 0, light.checked, backGloss.valueAsNumber / 50);
+      drawReverse?.(0, 0, light.checked, backGloss.valueAsNumber / 50);
     }
     update();
   }
@@ -608,6 +621,10 @@ function setupReflection(get) {
     rim.firstElementChild.removeAttribute("d");
     rim.lastElementChild.replaceChildren();
     board.replaceChildren(face);
+  });
+  reflections.addEventListener("change", () => {
+    for (const control of [light, frontGloss, backGloss]) control.disabled = !reflections.checked;
+    if (bitmap) prepareFace();
   });
   light.addEventListener("change", update);
   frontGloss.addEventListener("input", update);

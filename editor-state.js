@@ -62,6 +62,7 @@ function readItem(value) {
     item.distanceDigitStyle = value.distanceDigitStyle;
   }
   if (has(drawingTextProfiles, value.drawingTextPreset)) item.drawingTextPreset = value.drawingTextPreset;
+  if (item.drawingTextPreset && value.naturalTextWidth === true) item.naturalTextWidth = true;
   if (Number.isFinite(value.figureScale) && value.figureScale >= minFigureScale && value.figureScale !== 1) item.figureScale = value.figureScale;
   if (kind === "enclosure") return { ...readTextBoxStyle(value, item), boxPaddingX: 0, boxPaddingY: 0, boxFillMode: "transparent" };
   if (kind === "specimen" || kind === "image") {
@@ -348,6 +349,27 @@ export function restoreEditor(saved) {
       }))];
       let entries = saved?.layouts?.[key];
       if (Array.isArray(entries)) {
+        if (id === "drawing-sapporo-address" && junction === "cross") {
+          const legacyAddress = entries.find(entry => entry?.id === "address" && entry.kind === "label");
+          const directions = /^([北南東西][0-9０-９]{1,2})[ \t　]*([北南東西][0-9０-９]{1,2})$/u.exec(legacyAddress?.place ?? "");
+          if (directions && !entries.some(entry => entry?.id === "address-left" || entry?.id === "address-right")) {
+            const labels = layout.items.map((item, index) => ({
+              ...legacyAddress, ...item, place: directions[index + 1],
+              dx: item.dx + (legacyAddress.dx ?? 0) + (legacyAddress.x ?? 600) - 600,
+              dy: (legacyAddress.dy ?? 0) + (legacyAddress.y ?? 150) - 150,
+              size: item.size * normalizeSize("label", legacyAddress.size) / 132,
+              figureScale: item.figureScale * (legacyAddress.figureScale ?? 1),
+            }));
+            entries = entries.flatMap(entry => entry === legacyAddress ? labels : [entry]);
+            if (layerOrders[key]) {
+              layerOrders[key] = layerOrders[key].flatMap(itemId => itemId === "address" ? labels.map(item => item.id) : [itemId]);
+            }
+          } else if (legacyAddress) {
+            entries = entries.map(entry => entry === legacyAddress
+              ? { ...entry, drawingTextPreset: "drawing-sapporo-address/address" }
+              : entry);
+          }
+        }
         if (id === "drawing-tunnel-name-b74" && saved.tunnelTextItemsVersion !== 2) {
           entries = entries.flatMap(entry => splitLegacyTunnelName(entry, layout, saved.tunnelTextItemsVersion === 1));
         }
@@ -464,16 +486,22 @@ export function restoreEditor(saved) {
     }
   }
   const id = has(templates, saved?.id) ? saved.id : "advance";
+  const junction = templateJunction(id, saved?.junction);
+  let selected = saved?.values && has(directions, saved.selected) ? `text-${saved.selected}` : text(saved?.selected);
+  if (id === "drawing-sapporo-address" && selected === "address" &&
+      layouts[layoutKey(id, junction)]?.some(item => item.id === "address-left")) {
+    selected = "address-left";
+  }
   return {
     ...(typeof saved?.projectName === "string" && saved.projectName.trim() ? { projectName: saved.projectName } : {}),
     ...(typeof saved?.projectId === "string" && /^[a-f0-9]{32}$/.test(saved.projectId) ? { projectId: saved.projectId } : {}),
     id,
-    junction: templateJunction(id, saved?.junction),
+    junction,
     frame: has(frames, saved?.frame) ? saved.frame : "line",
     boardBlue: has(boardBlues, saved?.boardBlue) ? saved.boardBlue : defaultBoardBlue,
     ...(Number.isSafeInteger(saved?.japaneseFont) && saved.japaneseFont > 0 ? { japaneseFont: saved.japaneseFont } : {}),
     latinFont: has(latinFontNames, saved?.latinFont) ? saved.latinFont : "bold",
-    selected: saved?.values && has(directions, saved.selected) ? `text-${saved.selected}` : text(saved?.selected),
+    selected,
     layouts,
     addedArrows,
     layerOrders,

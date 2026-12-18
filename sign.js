@@ -15,6 +15,7 @@ const roadJointTolerance = 0.2; // Includes rounding in the editor's snapped coo
 const alphanumeric = /[\p{Script=Latin}\p{Decimal_Number}]/u;
 const han = /\p{Script=Han}/u;
 const meterDistance = /\p{Decimal_Number}\s*[mｍ]\s*$/iu;
+const compassAddressPattern = /^(?=.*[北南東西])[北南東西0-9０-９\uff0d-]+$/u;
 const kanjiWidth = 0.95;
 const shortKanjiSpacing = 105;
 const longKanjiSpacing = 20;
@@ -68,14 +69,22 @@ function line(font, value, x, y, height, reference, { mixedLatin, digitFace, pla
   const glyphs = styledText(value ?? "");
   if (!font || !glyphs.length) return null;
   const addressText = reference === "国" ? plainText(glyphs) : "";
-  const compassOnly = /^(?=.*[北南東西])[北南東西0-9０-９]+$/u.test(addressText);
+  const compassOnly = compassAddressPattern.test(addressText);
   const oldAddress = signalAddress === "old" && addressDigitFont;
   const blockAddress = oldAddress || (signalAddress && addressText.length > 0);
   const kanjiSpacing = spacing ?? (glyphs.filter(({ char }) => han.test(char)).length >= 3 ? longKanjiSpacing : shortKanjiSpacing);
+  const isDigit = char => /[0-9０-９]/u.test(char);
   const runs = [];
-  for (const glyph of glyphs) {
+  for (let glyphIndex = 0; glyphIndex < glyphs.length; glyphIndex++) {
+    const glyph = glyphs[glyphIndex];
     const { char, spacing: inlineGap, weight: inlineWeight, x: offsetX = 0, y: offsetY = 0 } = glyph;
     const character = blockAddress ? normalizeAddressChar(char) : char;
+    const centerHyphen = signalAddress !== "old" && character === "-" &&
+      isDigit(glyphs[glyphIndex - 1]?.char ?? "") &&
+      isDigit(glyphs[glyphIndex + 1]?.char ?? "");
+    const hyphenDigit = signalAddress !== "old" && isDigit(character) &&
+      ((glyphs[glyphIndex - 1]?.char === "-" && isDigit(glyphs[glyphIndex - 2]?.char ?? "")) ||
+        (glyphs[glyphIndex + 1]?.char === "-" && isDigit(glyphs[glyphIndex + 2]?.char ?? "")));
     const addressNumber = blockAddress && /^[0-9]$/.test(character);
     const widthScale = glyphWidthScale(glyph), heightScale = glyphHeightScale(glyph);
     const digit = digitFace && /[0-9]/.test(character);
@@ -87,12 +96,13 @@ function line(font, value, x, y, height, reference, { mixedLatin, digitFace, pla
     const spaced = placeName && (spacing === null ? kanji : /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(character));
     const previous = runs.at(-1);
     const space = character === "　";
-    if (!blockAddress && !space && !spaced && !kanji && inlineGap === undefined && previous?.face === face &&
+    if (!centerHyphen && !hyphenDigit && !previous?.centerHyphen && !previous?.hyphenDigit &&
+        !blockAddress && !space && !spaced && !kanji && inlineGap === undefined && previous?.face === face &&
         previous.sample === sample && previous.widthScale === widthScale && previous.heightScale === heightScale &&
         previous.offsetX === offsetX && previous.offsetY === offsetY && previous.weight === inlineWeight &&
         !previous.space && !previous.spaced &&
         !previous.kanji && previous.inlineGap === undefined) previous.value += character;
-    else runs.push({ value: character, face, sample, kanji, spaced, widthScale, heightScale, inlineGap, weight: inlineWeight, space, addressNumber, offsetX, offsetY });
+    else runs.push({ value: character, face, sample, kanji, spaced, widthScale, heightScale, inlineGap, weight: inlineWeight, centerHyphen, hyphenDigit, space, addressNumber, offsetX, offsetY });
   }
   const path = font.getPath("", 0, 0, 1);
   let cursor = 0;
@@ -101,7 +111,7 @@ function line(font, value, x, y, height, reference, { mixedLatin, digitFace, pla
   const weightDelta = Math.max(0, addressKanjiWeight - 100);
   const offsets = [];
   const weightedRanges = new Map();
-  runs.forEach(({ face, sample, value, kanji, spaced, widthScale, heightScale, inlineGap, weight: inlineWeight, space, addressNumber, offsetX, offsetY }, i) => {
+  runs.forEach(({ face, sample, value, kanji, spaced, widthScale, heightScale, inlineGap, weight: inlineWeight, centerHyphen, space, addressNumber, offsetX, offsetY }, i) => {
     const box = face.charToGlyph(sample).getPath(0, 0, face.unitsPerEm).getBoundingBox();
     const size = height * face.unitsPerEm / (box.y2 - box.y1);
     let scaleX = widthScale * (kanji && !blockAddress ? kanjiWidth : 1);
@@ -132,6 +142,24 @@ function line(font, value, x, y, height, reference, { mixedLatin, digitFace, pla
         cursor += padding - ink.x1 * scaleX;
         addressInkRight = cursor + ink.x2 * scaleX + padding;
         shiftY = -height / 2 - (ink.y1 + ink.y2) * scaleY / 2;
+      }
+      if (centerHyphen) {
+        const digitBoxes = [runs[i - 1], runs[i + 1]]
+          .filter(candidate => isDigit(candidate?.value ?? ""))
+          .map(digit => {
+            const sampleBox = digit.face.charToGlyph(digit.sample)
+              .getPath(0, 0, digit.face.unitsPerEm).getBoundingBox();
+            const digitSize = height * digit.face.unitsPerEm / (sampleBox.y2 - sampleBox.y1);
+            const digitInk = digit.face.getPath(digit.value, 0, 0, digitSize).getBoundingBox();
+            return { y1: digitInk.y1 * digit.heightScale, y2: digitInk.y2 * digit.heightScale };
+          });
+        if (digitBoxes.length) {
+          const digitTop = Math.min(...digitBoxes.map(box => box.y1));
+          const digitBottom = Math.max(...digitBoxes.map(box => box.y2));
+          const hyphenInk = run.getBoundingBox();
+          const digitCenter = (digitTop + digitBottom) / 2;
+          shiftY = digitCenter - (hyphenInk.y1 + hyphenInk.y2) / 2 * scaleY;
+        }
       }
       const start = path.commands.length;
       const positioned = positionPath(run, cursor, shiftY, scaleX, scaleY);
@@ -197,7 +225,8 @@ function drawingTextGeometry(item, profile, japanese, latin, distanceFont, missi
 
   function ink(value, left, top, width, height, isRoman, rightAligned = false, extraX = 0, extraY = 0, fromBottom = false) {
     const text = plainText(value);
-    const latinOnly = isRoman || /^[\x20-\x7e　]+$/u.test(text);
+    const addressNumberCell = profile.addressColumns && !isRoman && /^[0-9０-９]{1,2}$/u.test(text);
+    const latinOnly = isRoman || (!addressNumberCell && /^[\x20-\x7e　]+$/u.test(text));
     const font = latinOnly ? latin : japanese;
     const digits = distanceDigitFace(item, place, distanceFont);
     const reference = !latinOnly ? "国" : /^\d/.test(text) ? "0" : /^(km|m)$/i.test(text) ? text[0] : "H";
@@ -208,23 +237,32 @@ function drawingTextGeometry(item, profile, japanese, latin, distanceFont, missi
     const characters = isRoman && profile.romanSpacing
       ? glyphs.map(glyph => ({ spacing: profile.romanSpacing * resize, ...glyph }))
       : glyphs;
-    const result = line(font, characters,
+    const compassAddress = profile.address && compassAddressPattern.test(text);
+    const weightedCharacters = profile.address && !latinOnly
+      ? characters.map(glyph => glyph.weight === undefined && item.textWeight === undefined
+        ? { ...glyph, weight: (/^[0-9-]$/u.test(normalizeAddressChar(glyph.char)) ||
+          (compassAddress && /^[北南東西]$/u.test(glyph.char))) ? 100 : 140 }
+        : glyph)
+      : characters;
+    const result = line(font, weightedCharacters,
       x + ((left + width * (rightAligned ? 1 : 0.5)) * factor - profile.x + extraX) * resize,
       y + ((top + height * (fromBottom ? 1 : 0.5)) * factor - profile.y + extraY + (isRoman ? lineGap : 0)) * resize,
       height * factor * resize, reference, {
         centered: !fromBottom, fromBottom, rightAligned, mixedLatin: latinOnly ? undefined : latin, digitFace: digits,
-        maxWidth: isRoman && manualRomanWidth ? Infinity
+        maxWidth: item.naturalTextWidth || (isRoman && manualRomanWidth) ? Infinity
           : Math.min(width * factor * resize * inlineWidth * (item.widthScale ?? 100) / 100,
             isRoman ? romanLimit : Infinity),
         maxHeight: height * factor * resize * inlineHeight,
         width: widthScale,
         placeName: !latinOnly, signalAddress: addressStyle, addressKanjiWeight: item.addressKanjiWeight,
-        textWeight: item.textWeight,
+        textWeight: item.textWeight ?? 100,
         spacing: addressStyle ? item.spacing ?? null : spacing,
       });
     if (result) lines.push(result);
     const renderedText = addressStyle && !latinOnly ? [...text].map(normalizeAddressChar).join("") : value;
-    missing(renderedText, char => latinOnly || alphanumeric.test(char) ? latin : japanese).forEach(char => unsupported.add(char));
+    missing(renderedText, char => addressStyle === "old" && addressDigitFont && char === "-"
+      ? addressDigitFont : latinOnly || alphanumeric.test(char) ? latin : japanese)
+      .forEach(char => unsupported.add(char));
   }
 
   function content(value, [left, top, width, height, count = 1, pitch = width], isRoman, shift = 0) {
@@ -232,11 +270,12 @@ function drawingTextGeometry(item, profile, japanese, latin, distanceFont, missi
     if (count === 1) { ink(value, left, top, width, height, isRoman, false, shift); return; }
     const chars = cellText(value), offsets = spacingOffsets(chars);
     const frameWidth = (count - 1) * pitch + width;
-    const step = chars.length > 1 ? (frameWidth - width) / (chars.length - 1) : 0;
-    const cellWidth = chars.length > count ? Math.min(width, step) : width;
+    const spread = item.naturalTextWidth || chars.length <= count;
+    const step = spread ? pitch : (frameWidth - width) / (chars.length - 1);
+    const cellWidth = spread ? width : Math.min(width, step);
     chars.forEach((char, i) => {
       const firstCell = (count - chars.length) / 2;
-      const center = chars.length <= count
+      const center = spread
         ? (firstCell + i) * pitch + width / 2
         : i * step + width / 2;
       const extraX = shift + offsets[i] + (i - (chars.length - 1) / 2) * spacing;
@@ -246,6 +285,15 @@ function drawingTextGeometry(item, profile, japanese, latin, distanceFont, missi
 
   const parts = (value, boxes, isRoman) => {
     if (!boxes || !value.length) return;
+    if (!isRoman && profile.addressColumns) {
+      const [direction, number] = splitStyledText(value, /^([北南東西])([0-9０-９]{1,2})$/du);
+      if (number) {
+        const [left, top, width, height] = boxes[0];
+        ink(direction, left, top, width * 0.43, height, false);
+        ink(number, left + width * 0.49, top, width * 0.51, height, false);
+        return;
+      }
+    }
     if (profile.split === "metric" && boxes.length === 2) {
       const [number, unit] = splitStyledText(value, /^(.*?)[ \t]*(km|m)[ \t]*$/id);
       const [left, top, cellWidth, height, count = 1, pitch = cellWidth] = boxes[0];

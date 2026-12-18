@@ -1155,14 +1155,15 @@ function syncInspector() {
     input.closest("label").hidden = kind !== "text" || Boolean(item.verticalPlace && input !== controls.japaneseWidth);
   }
   byId("single-text-field").hidden = kind !== "label";
-  const oldSignalAddress = kind === "label" && item.drawingTextPreset?.startsWith("drawing-sapporo-address/") &&
+  const oldJapaneseOnlyAddress = kind === "label" && item.drawingTextPreset?.startsWith("drawing-sapporo-address/");
+  const oldSignalAddress = oldJapaneseOnlyAddress &&
     /^[\u5317\u5357\u6771\u897f0-9０-９\uff0d-]+$/u.test(plainText(item.place));
   byId("address-kanji-weight-field").hidden = !oldSignalAddress ||
     !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(plainText(item.place).replace(/[\u5317\u5357\u6771\u897f]/gu, ""));
   controls.addressKanjiWeight.value = item.addressKanjiWeight ?? 100;
   byId("address-kanji-weight-value").value = `${controls.addressKanjiWeight.value}%`;
   byId("text-weight-field").hidden = !hasTextWeight(kind);
-  controls.textWeight.value = item.textWeight ?? 100;
+  controls.textWeight.value = item.textWeight ?? (oldJapaneseOnlyAddress ? 140 : 100);
   byId("text-weight-value").value = `${controls.textWeight.value}%`;
   byId("box-text-field").hidden = kind !== "textbox";
   const badgeName = badgePart && selectedBadgePart === "name";
@@ -1212,6 +1213,8 @@ function syncInspector() {
   if (badgePart || hasTextWidth(kind)) controls.textWidth.value = (badgePart ?? item).widthScale ?? 100;
   byId("height-control").hidden = !badgePart;
   if (badgePart) controls.textHeight.value = badgePart.heightScale ?? 100;
+  const matchWidth = byId("match-text-width");
+  matchWidth.hidden = deletedPart || (!badgePart && !hasTextWidth(kind) && kind !== "textbox");
   syncItemSize(item);
   if (kind === "route") {
     controls.route.value = item.route;
@@ -2926,6 +2929,31 @@ for (const [input, key] of [[controls.textWidth, "widthScale"], [controls.textHe
     if (style) input.value = style[key] ?? 100;
   });
 }
+
+byId("match-text-width").addEventListener("click", () => {
+  const item = selectedItem();
+  if (!item) return;
+  if (selectedBadgePart) {
+    const part = selectedBadgeStyle(item, true);
+    if (!part) return;
+    part.widthScale = part.heightScale ?? 100;
+  } else if (item.kind === "textbox") {
+    const { textBox, lines } = itemGeometry({ ...item, boxWidth: 1, boxAutoFit: true });
+    if (!lines.length) return;
+    item.boxWidth = (textBox.bounds.x2 - textBox.bounds.x1) / (item.size / 100);
+  } else {
+    if (!hasTextWidth(item.kind)) return;
+    item.widthScale = 100;
+    if (item.drawingTextPreset) item.naturalTextWidth = true;
+    if (item.kind === "text") {
+      delete item.japaneseWidthScale;
+      delete item.romanWidthScale;
+    }
+  }
+  history.group = null;
+  syncInspector();
+  refresh();
+});
 
 function move(item, dx, dy, updateFields = true) {
   Object.assign(item, constrain(elements[item.id].bounds, currentTemplate().height, dx, dy, currentTemplate().width));

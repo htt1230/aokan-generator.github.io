@@ -216,7 +216,7 @@
         <strong>トンネル名（B-74）</strong><span>トンネル名 · 2,300 × 1,200 mm · 設計図 16-161</span>
       </button>
       <button class="start-card" data-start-template="drawing-roadside-station-b76" type="button">
-        <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-roadside-station-b76.webp" width="440" height="179" alt="" loading="lazy" decoding="async"></span>
+        <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-roadside-station-b76.svg" width="440" height="179" alt="" loading="lazy" decoding="async"></span>
         <strong>道の駅（B-76）</strong><span>道の駅 · 2,700 × 1,100 mm · 設計図 16-162</span>
       </button>
     </div>
@@ -560,6 +560,7 @@
               <label id="height-control" class="size-control" hidden>文字の縦幅
                 <span class="unit"><input id="text-height" type="number" min="25" max="200" step="1" inputmode="numeric"><span>%</span></span>
               </label>
+              <button id="match-text-width" class="secondary" type="button" hidden>横幅を文字に合わせる</button>
               <div id="item-text-color-field" class="item-text-color-field" hidden>
                 <label>文字色<input id="item-text-color" type="color"></label>
                 <button id="reset-item-text-color" class="secondary" type="button">標準色に戻す</button>
@@ -758,6 +759,7 @@
           <button id="reflection-quality" class="secondary" type="button" aria-pressed="true">高画質</button>
           <button id="reflection-lightweight" class="secondary" type="button" aria-pressed="false">軽量</button>
         </div>
+        <label class="project-check"><input id="reflection-enabled" type="checkbox" checked>反射を表示</label>
         <label class="project-check"><input id="reflection-light" type="checkbox" checked>ヘッドライト</label>
         <label id="reflection-rust-control" class="reflection-gloss" hidden>錆の模様
           <select id="reflection-rust">
