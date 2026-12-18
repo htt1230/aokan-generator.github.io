@@ -97,7 +97,7 @@ function filterList(input, buttons, entries, empty, key, after) {
   update();
 }
 
-export function setupLibrary(showcaseTemplates, createShowcaseSvg) {
+export function setupLibrary(loadShowcaseSigns) {
   for (const node of document.querySelectorAll("[data-icon]")) node.prepend(icon(node.dataset.icon));
   const showcase = get("showcase");
   const startScreen = get("start-screen");
@@ -176,15 +176,16 @@ export function setupLibrary(showcaseTemplates, createShowcaseSvg) {
   const scene = showcase.querySelector(".showcase-scene");
   const artwork = get("showcase-art");
   const spin = get("showcase-spin");
-  let backLayers;
+  const backs = new Map();
+  let rear;
   const frontDuration = 3700;
   const backDuration = 2100;
   const frontEase = frontDuration / backDuration - 1;
   const startProgress = 0.27;
   const frontTravel = progress => progress + frontEase * Math.sin(2 * Math.PI * progress) / (2 * Math.PI);
   const startYaw = 180 * frontTravel(startProgress) - 90;
-  const signs = new Map();
-  let selected = showcaseTemplates[0];
+  let signs = [];
+  let selected;
   let frame, previousTime, surfaceLoading;
   let elapsed = frontDuration * startProgress;
   let backFacing = false;
@@ -199,16 +200,17 @@ export function setupLibrary(showcaseTemplates, createShowcaseSvg) {
     const angle = yaw + (backFacing ? 180 : 0);
     plate.style.rotate = `y ${angle}deg`;
     if (backFacing) {
-      if (backLayers && Math.abs(yaw) < 70 && time - lastBackDraw >= 100) {
-        lightSteelBack(backLayers, pitch, angle, true, 0.28);
+      if (rear && Math.abs(yaw) < 70 && time - lastBackDraw >= 100) {
+        lightSteelBack(rear.layers, pitch, angle, true, 0.28);
         lastBackDraw = time;
       }
       return;
     }
-    const sign = signs.get(selected);
-    if (sign && artwork.firstElementChild !== sign.svg) {
-      scene.style.setProperty("--showcase-board-ratio", sign.ratio);
-      artwork.replaceChildren(sign.svg);
+    if (selected && artwork.firstElementChild !== selected.artwork) {
+      const { width, height } = selected.template;
+      scene.style.setProperty("--showcase-board-ratio", width / height);
+      artwork.replaceChildren(selected.artwork);
+      showBack(width, height);
     }
     const incidence = Math.hypot(pitch + 3, yaw - 2);
     const returnLight = 0.12 + 0.88 * Math.exp(-Math.pow(incidence / 54, 1.7));
@@ -218,10 +220,9 @@ export function setupLibrary(showcaseTemplates, createShowcaseSvg) {
   }
 
   function pickNextSign() {
-    const choices = [...signs.keys()].filter(id => id !== selected);
+    const choices = signs.filter(sign => sign !== selected);
     if (!choices.length) return;
     selected = choices[Math.floor(Math.random() * choices.length)];
-    plate.dataset.template = selected;
   }
 
   function updateSurface(time) {
@@ -249,34 +250,33 @@ export function setupLibrary(showcaseTemplates, createShowcaseSvg) {
     frame = requestAnimationFrame(updateSurface);
   }
 
-  async function loadSign(id) {
-    const svg = await createShowcaseSvg(id);
-    const { width, height } = svg.viewBox.baseVal;
+  function showBack(width, height) {
     const ratio = width / height;
-    if (!backLayers) {
-      // The showcase signs use the same rectangular plate, so keep one back mounted.
-      const rear = document.createElement("div");
-      rear.className = "showcase-back";
+    if (!backs.has(ratio)) {
+      const element = document.createElement("div");
+      element.className = "showcase-back";
       const mask = document.createElement("canvas");
-      mask.height = 420;
-      mask.width = Math.round(mask.height * ratio);
+      const scale = 540 / Math.max(width, height);
+      mask.width = Math.max(1, Math.round(width * scale));
+      mask.height = Math.max(1, Math.round(height * scale));
       mask.getContext("2d").fillRect(0, 0, mask.width, mask.height);
-      backLayers = buildSteelBack(rear, mask, { width, height });
-      lightSteelBack(backLayers, pitch, 180, true, 0.28);
-      plate.append(rear);
+      const layers = buildSteelBack(element, mask, { width, height });
+      lightSteelBack(layers, pitch, 180, true, 0.28);
+      backs.set(ratio, { element, layers });
     }
-    signs.set(id, { ratio, svg });
+    const next = backs.get(ratio);
+    if (rear === next) return;
+    rear?.element.remove();
+    plate.append(next.element);
+    rear = next;
   }
 
   async function prepareShowcase() {
-    await Promise.allSettled(showcaseTemplates.map(loadSign));
-    modelReady = Boolean(backLayers && signs.size);
-    if (!signs.has(selected) && signs.size) {
-      selected = signs.keys().next().value;
-      plate.dataset.template = selected;
-    }
-    if (!signs.size) await artwork.querySelector("img")?.decode().catch(() => {});
+    signs = await loadShowcaseSigns();
+    pickNextSign();
+    if (!selected) await artwork.querySelector("img")?.decode().catch(() => {});
     showSurface(startYaw, performance.now());
+    modelReady = Boolean(rear);
     scene.classList.remove("is-loading");
     spin.disabled = !modelReady;
     syncShowcaseMotion();
@@ -381,4 +381,5 @@ export function setupLibrary(showcaseTemplates, createShowcaseSvg) {
       get("project-feedback").textContent = "";
     }, 3200);
   }).observe(toast, { childList: true, subtree: true });
+  return () => selected;
 }

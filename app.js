@@ -649,14 +649,48 @@ function templatePreviewSvg(template, prefix) {
 }
 
 const showcaseTemplates = ["drawing-junction-roadname", "drawing-advance-roadname", "drawing-direction-123", "drawing-direction-127"];
-function showcaseTemplate(id = showcaseTemplates[0]) {
-  return templateFor(id, "cross");
-}
-
-async function showcasePreviewSvg(id) {
+async function templateShowcaseSign(id) {
   await ensureEditorFonts();
   if (!font || !latinFont()) throw new Error("Preview fonts unavailable");
-  return templatePreviewSvg(showcaseTemplate(id), "showcase-");
+  const template = templateFor(id, "cross");
+  const svg = templatePreviewSvg(template, "showcase-");
+  return { template, svg, artwork: svg };
+}
+
+async function loadShowcaseSigns() {
+  const directory = new URL("./assets/kanbans/", import.meta.url);
+  async function loadFile(filename) {
+    const url = new URL(encodeURIComponent(filename), directory);
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`Sign HTTP ${response.status}`);
+    const svg = new DOMParser().parseFromString(await response.text(), "image/svg+xml").documentElement;
+    const size = svg.viewBox?.baseVal;
+    if (svg.localName !== "svg" || !size || size.width <= 0 || size.height <= 0) {
+      throw new Error("The sign SVG needs a viewBox");
+    }
+    const artwork = new Image();
+    artwork.alt = "";
+    artwork.src = url.href;
+    await artwork.decode();
+    return { template: { width: size.width, height: size.height }, svg, artwork };
+  }
+  async function availableSigns(requests) {
+    return (await Promise.allSettled(requests)).flatMap(result => result.status === "fulfilled" ? [result.value] : []);
+  }
+  try {
+    const response = await fetch(new URL("index.json", directory));
+    if (response.ok) {
+      const filenames = await response.json();
+      if (Array.isArray(filenames)) {
+        const files = [...new Set(filenames)].filter(file => typeof file === "string" && /^[^/\\]+\.svg$/i.test(file));
+        const signs = await availableSigns(files.map(loadFile));
+        if (signs.length) return signs;
+      }
+    }
+  } catch {
+    // The built-in signs can fill the showcase when the catalogue is unavailable.
+  }
+  return availableSigns(showcaseTemplates.map(templateShowcaseSign));
 }
 
 const svg = svgNode("svg", { tabindex: "0", "aria-label": "標識プレビュー" });
@@ -696,7 +730,7 @@ const extraCards = [...selectableTemplates].filter(([id]) => !staticCardIds.has(
   return card;
 });
 byId("start-choices").append(...extraCards);
-setupLibrary(showcaseTemplates, showcasePreviewSvg);
+const currentShowcaseSign = setupLibrary(loadShowcaseSigns);
 byId("start-choices").addEventListener("click", event => {
   const selected = event.target.closest("[data-start-template]")?.dataset.startTemplate;
   if (selected !== "blank" && !selectableTemplates.has(selected)) return;
@@ -3970,8 +4004,9 @@ const openReflection = setupSignOutput(byId, () => {
 }, currentTemplate, extension => state.junction === "cross" ? `aokan-${state.id}.${extension}`
   : `aokan-${state.id}-${state.junction}.${extension}`);
 byId("showcase-preview").addEventListener("click", () => {
-  const id = byId("showcase-plate").dataset.template;
-  openReflection(showcaseTemplate(id), () => showcasePreviewSvg(id));
+  const sign = currentShowcaseSign();
+  if (sign) openReflection(sign.template, () => sign.svg.cloneNode(true));
+  else openReflection(templateFor(showcaseTemplates[0], "cross"), async () => (await templateShowcaseSign(showcaseTemplates[0])).svg);
 });
 
 async function parseJapaneseFont(file) {

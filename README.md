@@ -25,6 +25,10 @@ Aokan Generator is a free Japanese road sign generator for creating and exportin
 
 ホイールで拡大・縮小、スペースを押しながらドラッグすると表示範囲を移動できます。Shift＋クリックで複数選択、Ctrl＋D で複製できます。スマートフォンでは画面下から「部品」「編集」「レイヤー」「板面」を切り替えます。
 
+## トップ画面の看板
+
+看板のSVGを `assets/kanbans/` に置き、ファイル名を [index.json](./assets/kanbans/index.json) の配列に追加します。SVGには板面全体の `viewBox` が必要です。トップ画面では一覧からランダムに1枚を選び、回転するたびに別の看板に切り替えます。
+
 ## サイト管理者向けの検索登録手順
 
 ### Google Search Console
