@@ -618,11 +618,22 @@
               </details>
               <details id="text-markup-help" class="font-loader" hidden>
                 <summary>タグで文字の太さ・サイズ・字間・位置を調整</summary>
-                <p><code>&lt;weight=140%&gt;トンネル&lt;/weight&gt;</code> で囲んだ範囲を太くします（100～160%）。囲んだ範囲では太さスライダーの設定より優先されます。</p>
-                <p><code>&lt;size=60&gt;トンネル&lt;/size&gt;</code> で囲んだ文字を60%に、<code>&lt;spacing=20&gt;中山&lt;/spacing&gt;</code> でその部分の字間を20 mm広げます。負の値で字間を詰められます。</p>
-                <p><code>&lt;width=80%&gt;中山&lt;/width&gt;</code> で横幅を80%、<code>&lt;height=90%&gt;中山&lt;/height&gt;</code> で高さを90%にします。タグは入れ子にでき、倍率は掛け合わせます。</p>
-                <p><code>30&lt;size=80&gt;km&lt;/size&gt;</code> で単位だけを標準の80%にできます。</p>
-                <p><code>30&lt;x=12&gt;&lt;y=-8&gt;km&lt;/y&gt;&lt;/x&gt;</code> で単位だけを右に12 mm、上に8 mm移動します。正の値は右・下です。</p>
+                <p>変えたい文字をタグで囲み、数値を調整してください。</p>
+                <div class="text-markup-table-wrap">
+                  <table class="text-markup-table">
+                    <thead><tr><th>タグ</th><th>効果</th><th>使用例</th></tr></thead>
+                    <tbody>
+                      <tr><th scope="row">太さ</th><td>指定した範囲を100～160%の太さにします。スライダーより優先されます。</td><td><code>&lt;weight=140%&gt;トンネル&lt;/weight&gt;</code></td></tr>
+                      <tr><th scope="row">サイズ</th><td>標準サイズに対する倍率です。</td><td><code>&lt;size=60&gt;トンネル&lt;/size&gt;</code><br>60%の大きさ</td></tr>
+                      <tr><th scope="row">字間</th><td>文字間をmm単位で調整します。負の値で詰めます。</td><td><code>&lt;spacing=20&gt;中山&lt;/spacing&gt;</code><br>20 mm広げる</td></tr>
+                      <tr><th scope="row">横幅</th><td>文字の横幅を倍率で調整します。</td><td><code>&lt;width=80%&gt;中山&lt;/width&gt;</code><br>横幅80%</td></tr>
+                      <tr><th scope="row">縦幅</th><td>文字の高さを倍率で調整します。</td><td><code>&lt;height=90%&gt;中山&lt;/height&gt;</code><br>高さ90%</td></tr>
+                      <tr><th scope="row">左右位置</th><td>mm単位。正の値で右、負の値で左へ移動します。</td><td><code>&lt;x=12&gt;km&lt;/x&gt;</code><br>右へ12 mm</td></tr>
+                      <tr><th scope="row">上下位置</th><td>mm単位。正の値で下、負の値で上へ移動します。</td><td><code>&lt;y=-8&gt;km&lt;/y&gt;</code><br>上へ8 mm</td></tr>
+                      <tr><th scope="row">組み合わせ</th><td>タグを入れ子にすると、範囲ごとに複数の調整ができます。</td><td><code>30&lt;size=80&gt;&lt;weight=140%&gt;km&lt;/weight&gt;&lt;/size&gt;</code><br>「km」だけ小さく太くする</td></tr>
+                    </tbody>
+                  </table>
+                </div>
               </details>
               <p id="selection-status" role="status" class="feedback"></p>
             </section>

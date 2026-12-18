@@ -196,6 +196,12 @@ a { color: var(--blue); overflow-wrap: anywhere; }
 #font-status { padding: 0 22px 12px; }
 .font-loader summary { color: var(--muted); font-size: .875rem; }
 .font-loader[open] summary { margin-bottom: 10px; }
+.text-markup-table-wrap { max-width: 100%; overflow-x: auto; }
+.text-markup-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: .8125rem; line-height: 1.45; }
+.text-markup-table th, .text-markup-table td { padding: 6px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+.text-markup-table th:first-child { width: 20%; }
+.text-markup-table th:nth-child(2) { width: 34%; }
+.text-markup-table code { overflow-wrap: anywhere; white-space: normal; }
 .font-loader button { margin-bottom: 8px; }
 .font-file { max-width: 420px; }
 .font-file input { font-size: .875rem; }
