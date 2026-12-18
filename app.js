@@ -1155,7 +1155,8 @@ function syncInspector() {
     input.closest("label").hidden = kind !== "text" || Boolean(item.verticalPlace && input !== controls.japaneseWidth);
   }
   byId("single-text-field").hidden = kind !== "label";
-  const oldJapaneseOnlyAddress = kind === "label" && item.drawingTextPreset?.startsWith("drawing-sapporo-address/");
+  const oldJapaneseOnlyAddress = kind === "label" &&
+    /^drawing-sapporo-address(?:-locality)?\//.test(item.drawingTextPreset ?? "");
   const oldSignalAddress = oldJapaneseOnlyAddress &&
     /^[\u5317\u5357\u6771\u897f0-9０-９\uff0d-]+$/u.test(plainText(item.place));
   byId("address-kanji-weight-field").hidden = !oldSignalAddress ||

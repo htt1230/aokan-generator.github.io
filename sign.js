@@ -225,7 +225,8 @@ function drawingTextGeometry(item, profile, japanese, latin, distanceFont, missi
 
   function ink(value, left, top, width, height, isRoman, rightAligned = false, extraX = 0, extraY = 0, fromBottom = false) {
     const text = plainText(value);
-    const addressNumberCell = profile.addressColumns && !isRoman && /^[0-9０-９]{1,2}$/u.test(text);
+    const addressNumberCell = !isRoman && (profile.addressNumber ||
+      (profile.addressColumns && /^[0-9０-９]{1,2}$/u.test(text)));
     const latinOnly = isRoman || (!addressNumberCell && /^[\x20-\x7e　]+$/u.test(text));
     const font = latinOnly ? latin : japanese;
     const digits = distanceDigitFace(item, place, distanceFont);
@@ -260,7 +261,7 @@ function drawingTextGeometry(item, profile, japanese, latin, distanceFont, missi
       });
     if (result) lines.push(result);
     const renderedText = addressStyle && !latinOnly ? [...text].map(normalizeAddressChar).join("") : value;
-    missing(renderedText, char => addressStyle === "old" && addressDigitFont && char === "-"
+    missing(renderedText, char => addressStyle === "old" && addressDigitFont && /^[0-9-]$/u.test(char)
       ? addressDigitFont : latinOnly || alphanumeric.test(char) ? latin : japanese)
       .forEach(char => unsupported.add(char));
   }
@@ -289,7 +290,10 @@ function drawingTextGeometry(item, profile, japanese, latin, distanceFont, missi
       const [direction, number] = splitStyledText(value, /^([北南東西])([0-9０-９]{1,2})$/du);
       if (number) {
         const [left, top, width, height] = boxes[0];
-        ink(direction, left, top, width * 0.43, height, false);
+        const directionCellWidth = width * 0.43;
+        // Give the direction glyph room to keep its proportions, while leaving the number cell in place.
+        const directionWidth = profile.signalAddress ? Math.max(directionCellWidth, height) : directionCellWidth;
+        ink(direction, left + directionCellWidth - directionWidth, top, directionWidth, height, false);
         ink(number, left + width * 0.49, top, width * 0.51, height, false);
         return;
       }

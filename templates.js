@@ -847,13 +847,28 @@ templates["drawing-sapporo-address"] = {
   },
 };
 
+templates["drawing-sapporo-address-locality"] = {
+  code: "札幌市型", name: "交差点名（旧型・地名と番地）", description: "写真からの推定寸法",
+  width: 1200, height: 300, boardColor: "#ffffff", doubleSided: true, finish: "paint",
+  lineFrame: { ...frames.line, inset: 14, radius: 5, strokeWidth: 5 },
+  ...fixedLayout([
+    { ...drawingLabel("locality-name", "西岡", 320, 150, 213), dx: 41 },
+    drawingLabel("locality-number", "7-2", 895, 150, 213),
+  ]),
+  textLayouts: {
+    "locality-name": { address: true, ja: [[65, 43.5, 510, 213]] },
+    "locality-number": { address: true, addressNumber: true, ja: [[655, 43.5, 480, 213]] },
+  },
+};
+
 // Bilingual signal plates, with independently editable direction pairs.
 for (const [variant, caption, labels] of [
   ["regular", "細字", [["南19", "South19"], ["西8", "West 8"]]],
   ["bold", "太字", [["北7", "North 7"], ["西2", "West 2"]]],
   ["tall", "余白広め", [["北34", "North34"], ["東1", "East1"]]],
+  ["tall-north33", "余白広め・北33東1", [["北33", "North33"], ["東1", "East1"]]],
 ]) {
-  const tall = variant === "tall";
+  const tall = variant.startsWith("tall");
   const items = [], textLayouts = {};
   labels.forEach(([place, roman], index) => {
     const center = (tall ? [390, 912] : [330, 870])[index];
@@ -862,14 +877,14 @@ for (const [variant, caption, labels] of [
     item.latinFont = variant === "bold" ? "bold" : "regular";
     items.push(item);
     textLayouts[item.id] = tall ? {
-      signalAddress: true, addressColumns: true,
+      signalAddress: true,
       ja: [[center - span / 2, 98, span, 212]],
       roman: [[center - span / 2, 358, span, 108]],
       romanSpacing: 9,
     } : {
-      signalAddress: true, addressColumns: true,
-      ja: [[center - 235, 47, 470, 240]],
-      roman: [[center - 239, 315, 478, 125]],
+      signalAddress: true,
+      ja: [[center - 248, 45, 496, 240]],
+      roman: [[center - 251, 315, 502, 125]],
     };
   });
   templates[`drawing-sapporo-address-${variant}`] = {
