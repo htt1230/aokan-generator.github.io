@@ -1,4 +1,4 @@
-const tags = /<(?:\/(size|width|height|spacing|x|y)|(size|width|height|spacing|x|y)\s*=\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))(mm|%)?\s*)>/gi;
+const tags = /<(?:\/(size|width|height|spacing|weight|x|y)|(size|width|height|spacing|weight|x|y)\s*=\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))(mm|%)?\s*)>/gi;
 
 export function styledText(value) {
   if (Array.isArray(value)) return value;
@@ -23,6 +23,7 @@ export function styledText(value) {
       const position = name === "x" || name === "y";
       const valid = position ? unit !== "%" && Math.abs(amount) <= 10000
         : name === "spacing" ? !unit && Math.abs(amount) <= 400
+        : name === "weight" ? (!unit || unit === "%") && amount >= 100 && amount <= 160
         : (!unit || unit === "%") && amount >= 1 && amount <= 400;
       if (valid) styles.push({ name, amount });
       else append(match[0]);

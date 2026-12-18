@@ -74,7 +74,7 @@ function line(font, value, x, y, height, reference, { mixedLatin, digitFace, pla
   const kanjiSpacing = spacing ?? (glyphs.filter(({ char }) => han.test(char)).length >= 3 ? longKanjiSpacing : shortKanjiSpacing);
   const runs = [];
   for (const glyph of glyphs) {
-    const { char, spacing: inlineGap, x: offsetX = 0, y: offsetY = 0 } = glyph;
+    const { char, spacing: inlineGap, weight: inlineWeight, x: offsetX = 0, y: offsetY = 0 } = glyph;
     const character = blockAddress ? normalizeAddressChar(char) : char;
     const addressNumber = blockAddress && /^[0-9]$/.test(character);
     const widthScale = glyphWidthScale(glyph), heightScale = glyphHeightScale(glyph);
@@ -89,10 +89,10 @@ function line(font, value, x, y, height, reference, { mixedLatin, digitFace, pla
     const space = character === "　";
     if (!blockAddress && !space && !spaced && !kanji && inlineGap === undefined && previous?.face === face &&
         previous.sample === sample && previous.widthScale === widthScale && previous.heightScale === heightScale &&
-        previous.offsetX === offsetX && previous.offsetY === offsetY &&
+        previous.offsetX === offsetX && previous.offsetY === offsetY && previous.weight === inlineWeight &&
         !previous.space && !previous.spaced &&
         !previous.kanji && previous.inlineGap === undefined) previous.value += character;
-    else runs.push({ value: character, face, sample, kanji, spaced, widthScale, heightScale, inlineGap, space, addressNumber, offsetX, offsetY });
+    else runs.push({ value: character, face, sample, kanji, spaced, widthScale, heightScale, inlineGap, weight: inlineWeight, space, addressNumber, offsetX, offsetY });
   }
   const path = font.getPath("", 0, 0, 1);
   let cursor = 0;
@@ -100,7 +100,8 @@ function line(font, value, x, y, height, reference, { mixedLatin, digitFace, pla
   const thick = font.getPath("", 0, 0, 1);
   const weightDelta = Math.max(0, addressKanjiWeight - 100);
   const offsets = [];
-  runs.forEach(({ face, sample, value, kanji, spaced, widthScale, heightScale, inlineGap, space, addressNumber, offsetX, offsetY }, i) => {
+  const weightedRanges = new Map();
+  runs.forEach(({ face, sample, value, kanji, spaced, widthScale, heightScale, inlineGap, weight: inlineWeight, space, addressNumber, offsetX, offsetY }, i) => {
     const box = face.charToGlyph(sample).getPath(0, 0, face.unitsPerEm).getBoundingBox();
     const size = height * face.unitsPerEm / (box.y2 - box.y1);
     let scaleX = widthScale * (kanji && !blockAddress ? kanjiWidth : 1);
@@ -135,6 +136,12 @@ function line(font, value, x, y, height, reference, { mixedLatin, digitFace, pla
       const start = path.commands.length;
       const positioned = positionPath(run, cursor, shiftY, scaleX, scaleY);
       path.extend(positioned);
+      const effectiveWeight = inlineWeight ?? textWeight;
+      if (effectiveWeight > 100) {
+        const ranges = weightedRanges.get(effectiveWeight) ?? [];
+        ranges.push([start, path.commands.length, offsetX, offsetY]);
+        weightedRanges.set(effectiveWeight, ranges);
+      }
       if (blockAddress && !compassOnly && !oldAddress &&
           /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(value) && weightDelta) {
         thick.extend(positionPath(run, cursor, shiftY, scaleX, scaleY));
@@ -160,11 +167,18 @@ function line(font, value, x, y, height, reference, { mixedLatin, digitFace, pla
   const originX = rightAligned ? x - x2 * fittedWidth : x - (x1 + x2) / 2 * fittedWidth;
   positionPath(path, originX, originY, fittedWidth, fittedHeight);
   for (const [start, end, dx, dy] of offsets) positionPath({ commands: path.commands.slice(start, end) }, dx, dy);
-  const textWeightDelta = Math.max(0, textWeight - 100);
+  const weightPaths = [...weightedRanges].map(([weight, ranges]) => {
+    const weighted = font.getPath("", 0, 0, 1);
+    for (const [start, end, dx, dy] of ranges) {
+      const commands = path.commands.slice(start, end).map(command => ({ ...command }));
+      if (dx || dy) positionPath({ commands }, dx, dy);
+      weighted.commands.push(...commands);
+    }
+    return { path: weighted.toPathData(3), width: height * (weight - 100) / 100 * 0.06 };
+  });
   return { path: path.toPathData(3), thickPath: thick.commands.length ? thick.toPathData(3) : null,
     thickWidth: height * weightDelta / 100 * 0.06,
-    weightPath: textWeightDelta ? path.toPathData(3) : null,
-    weightWidth: height * textWeightDelta / 100 * 0.06,
+    weightPaths,
     box: offsets.length && hasInk ? path.getBoundingBox() : {
     x1: x1 * fittedWidth + originX, x2: x2 * fittedWidth + originX,
     y1: y1 * fittedHeight + originY, y2: y2 * fittedHeight + originY,
@@ -1164,15 +1178,15 @@ export function drawSign(template, items, elements, frame = frames.line, idPrefi
     const textColor = (textBox ? item.boxTextColor : item.textColor) ??
       defaultItemTextColor(item.kind, blue, Boolean(template.roadnameBase));
     const invertPictogram = whiteBoard && template.invertRoadsidePictogram && item.kind === "roadside";
-    const paths = lines.flatMap(({ path, thickPath, thickWidth, weightPath, weightWidth, transform, fill }) => [
+    const paths = lines.flatMap(({ path, thickPath, thickWidth, weightPaths = [], transform, fill }) => [
       svgNode("path", { d: path, fill: invertPictogram ? (fill === board.blue ? board.white : board.blue) : fill ?? textColor,
         ...(transform ? { transform } : {}), "fill-rule": elements[item.id].evenOdd ? "evenodd" : "nonzero" }),
       ...(thickPath ? [svgNode("path", { d: thickPath, fill: "none", stroke: fill ?? textColor,
         "stroke-width": thickWidth, "stroke-linejoin": "round", "stroke-linecap": "round",
         ...(transform ? { transform } : {}) })] : []),
-      ...(weightPath ? [svgNode("path", { d: weightPath, fill: "none", stroke: fill ?? textColor,
-        "stroke-width": weightWidth, "stroke-linejoin": "round", "stroke-linecap": "round",
-        ...(transform ? { transform } : {}) })] : []),
+      ...weightPaths.map(({ path: weightPath, width }) => svgNode("path", { d: weightPath, fill: "none", stroke: fill ?? textColor,
+        "stroke-width": width, "stroke-linejoin": "round", "stroke-linecap": "round",
+        ...(transform ? { transform } : {}) })),
     ]);
     if (textTransform) group.append(svgNode("g", { transform: textTransform }, paths));
     else group.append(...paths);

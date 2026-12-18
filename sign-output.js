@@ -514,6 +514,7 @@ function setupReflection(get) {
   function draw() {
     frame = undefined;
     board.style.transform = `scale(${zoom}) rotateX(${pitch}deg) rotateY(${yaw}deg)`;
+    board.dataset.backVisible = String(Math.abs(yaw) > 90);
     if (mesh) projectMetalMesh(mesh, rim, stage.clientWidth, stage.clientHeight, perspective, zoom, pitch, yaw);
   }
 
