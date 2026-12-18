@@ -77,6 +77,10 @@ function readItem(value) {
   if (kind === "label" && Number.isFinite(value.addressKanjiWeight)) {
     item.addressKanjiWeight = Math.max(100, Math.min(160, Math.round(value.addressKanjiWeight)));
   }
+  if ((kind === "text" || kind === "distance" || kind === "roadname" || isPlainTextFigure(kind)) &&
+      Number.isFinite(value.textWeight)) {
+    item.textWeight = Math.max(100, Math.min(160, Math.round(value.textWeight)));
+  }
   if (isPlainTextFigure(kind)) {
     if (Number.isFinite(value.spacing)) item.spacing = Math.max(-100, Math.min(400, value.spacing));
     if (kind === "textbox") readTextBoxStyle(value, item);

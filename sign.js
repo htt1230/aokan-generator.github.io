@@ -64,7 +64,7 @@ const glyphWidthScale = ({ size = 100, width = 100 }) => size * width / 10000;
 const glyphHeightScale = ({ size = 100, height = 100 }) => size * height / 10000;
 const normalizeAddressChar = char => /[０-９－]/u.test(char) ? char.normalize("NFKC") : char;
 
-function line(font, value, x, y, height, reference, { mixedLatin, digitFace, placeName = false, signalAddress = false, addressKanjiWeight = 100, fromTop = false, fromBottom = false, centered = false, rightAligned = false, spacing = null, width = 1, maxWidth = Infinity, maxHeight = Infinity } = {}) {
+function line(font, value, x, y, height, reference, { mixedLatin, digitFace, placeName = false, signalAddress = false, addressKanjiWeight = 100, textWeight = 100, fromTop = false, fromBottom = false, centered = false, rightAligned = false, spacing = null, width = 1, maxWidth = Infinity, maxHeight = Infinity } = {}) {
   const glyphs = styledText(value ?? "");
   if (!font || !glyphs.length) return null;
   const addressText = reference === "国" ? plainText(glyphs) : "";
@@ -160,8 +160,11 @@ function line(font, value, x, y, height, reference, { mixedLatin, digitFace, pla
   const originX = rightAligned ? x - x2 * fittedWidth : x - (x1 + x2) / 2 * fittedWidth;
   positionPath(path, originX, originY, fittedWidth, fittedHeight);
   for (const [start, end, dx, dy] of offsets) positionPath({ commands: path.commands.slice(start, end) }, dx, dy);
+  const textWeightDelta = Math.max(0, textWeight - 100);
   return { path: path.toPathData(3), thickPath: thick.commands.length ? thick.toPathData(3) : null,
     thickWidth: height * weightDelta / 100 * 0.06,
+    weightPath: textWeightDelta ? path.toPathData(3) : null,
+    weightWidth: height * textWeightDelta / 100 * 0.06,
     box: offsets.length && hasInk ? path.getBoundingBox() : {
     x1: x1 * fittedWidth + originX, x2: x2 * fittedWidth + originX,
     y1: y1 * fittedHeight + originY, y2: y2 * fittedHeight + originY,
@@ -202,6 +205,7 @@ function drawingTextGeometry(item, profile, japanese, latin, distanceFont, missi
         maxHeight: height * factor * resize * inlineHeight,
         width: widthScale,
         placeName: !latinOnly, signalAddress: addressStyle, addressKanjiWeight: item.addressKanjiWeight,
+        textWeight: item.textWeight,
         spacing: addressStyle ? item.spacing ?? null : spacing,
       });
     if (result) lines.push(result);
@@ -563,7 +567,7 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont, 
         const width = (item.widthScale ?? 100) / 100;
         const unitHeight = height * (item.distanceUnitScale ?? 0.5);
         const baseline = center + height / 2;
-        const options = { fromBottom: true, rightAligned: true, width };
+        const options = { fromBottom: true, rightAligned: true, width, textWeight: item.textWeight };
         const unitText = plainText(metricDistance[1]);
         const unit = line(latin, metricDistance[1], x, baseline, unitHeight, unitText[0], options);
         const referenceUnit = line(latin, unitText, x, baseline, unitHeight, unitText[0], options);
@@ -579,7 +583,7 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont, 
       const ink = line(latinOnly ? latin : japanese, value, x, center, height, latinOnly ? "H" : "国",
         { mixedLatin: latinOnly ? undefined : latin, digitFace: distanceDigitFace(item, value, distanceFont),
           centered: true, width: (item.widthScale ?? 100) / 100, maxWidth: availableWidth,
-          placeName: item.spacing != null, spacing: item.spacing ?? null });
+          placeName: item.spacing != null, spacing: item.spacing ?? null, textWeight: item.textWeight });
       if (ink) { lines.push(ink); boxes.push(ink.box); }
       else if (values.length > 1) boxes.push({ x1: x, x2: x, y1: center - height / 2, y2: center + height / 2 });
       missing(value, char => latinOnly || alphanumeric.test(char) ? latin : japanese).forEach(char => unsupported.add(char));
@@ -620,6 +624,7 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont, 
           lines.push(line(japanese, [char], charX, mid, 180 * h, "国", {
             centered: true, mixedLatin: latin, maxWidth: pitch * 0.9 * Math.max(1, (char.width ?? 100) / 100),
             maxHeight: 180 * h * Math.max(1, glyphHeightScale(char)),
+            textWeight: item.textWeight,
           }));
         });
       } else if (vertical) {
@@ -627,22 +632,22 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont, 
         const step = Math.min(130 * width / 800, 490 * width / 800 / Math.max(1, chars.length - 1));
         chars.forEach((char, i) => {
           const charX = x + offsets[i] + (i - (chars.length - 1) / 2) * step;
-          const ink = line(japanese, [char], charX, mid, 100 * h, "国", { centered: true, mixedLatin: latin });
+          const ink = line(japanese, [char], charX, mid, 100 * h, "国", { centered: true, mixedLatin: latin, textWeight: item.textWeight });
           if (ink) lines.push({ ...ink, transform: `rotate(-90 ${charX} ${mid})` });
         });
       } else {
         const textWidth = width * 490 / 800;
         const nameX = x - (item.roadnameDrawing === "119-a" ? width * 35 / 800 : 0);
         lines.push(line(japanese, place, nameX, bounds.y1 + 40 * h, 100 * h, "国",
-          { fromTop: true, mixedLatin: latin, placeName: true, spacing: item.spacing, maxWidth: textWidth }));
-        lines.push(line(latin, roman, nameX, bounds.y1 + 150 * h, 50 * h, "H", { fromTop: true, maxWidth: textWidth }));
+          { fromTop: true, mixedLatin: latin, placeName: true, spacing: item.spacing, maxWidth: textWidth, textWeight: item.textWeight }));
+        lines.push(line(latin, roman, nameX, bounds.y1 + 150 * h, 50 * h, "H", { fromTop: true, maxWidth: textWidth, textWeight: item.textWeight }));
       }
       return { lines: lines.filter(Boolean), bounds, box: moved(bounds, dx, dy), unsupported, visible: true,
         badge: { kind, bounds, tips, scale, minimumWidth: height * 0.8, exactPaths: paths, layoutRim: (exact.stroke ?? 0) * h } };
     }
     const panel = roadNamePanel(scale, tips, item.roadFlatMargin ?? defaultRoadFlatMargin);
     const name = line(japanese, place, x + panel.textShift, y - 8 * scale, 118 * scale, "国",
-      { mixedLatin: latin, placeName: true, spacing: item.spacing });
+      { mixedLatin: latin, placeName: true, spacing: item.spacing, textWeight: item.textWeight });
     const nameWidth = name ? name.box.x2 - name.box.x1 : 0;
     const minimumWidth = Math.max(130 * scale, nameWidth / 2 + panel.textPadding);
     const defaultHalfWidth = Math.max(310 * scale, nameWidth / 2 + 105 * scale);
@@ -658,7 +663,7 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont, 
     const step = height * 1.3;
     const lines = chars.map((char, i) => line(japanese, [char], x, y + offsets[i] + (i - (chars.length - 1) / 2) * step, height, "国",
       { centered: true, mixedLatin: latin, digitFace: distanceDigitFace(item, place, distanceFont),
-        width: (item.japaneseWidthScale ?? 100) / 100 }));
+        width: (item.japaneseWidthScale ?? 100) / 100, textWeight: item.textWeight }));
     const ink = lines.filter(Boolean);
     const raw = combine(ink.map(part => part.box)) ?? { x1: x - 50, x2: x + 50, y1: y - 50, y2: y + 50 };
     const width = (item.widthScale ?? 100) / 100;
@@ -669,18 +674,19 @@ function baseGeometryFor(item, japanese, latin, linkedBridgeSpan, distanceFont, 
   const placeLine = line(japanese, place, x, y, guidanceTextHeight * scale, "国",
     { mixedLatin: latin, digitFace: distanceDigitFace(item, place, distanceFont), placeName: true,
       spacing: item.spacing, width: (item.japaneseWidthScale ?? 100) / 100,
-      fromTop: Boolean(item.landmarkWidth), maxWidth: item.landmarkWidth ?? Infinity });
+      fromTop: Boolean(item.landmarkWidth), maxWidth: item.landmarkWidth ?? Infinity, textWeight: item.textWeight });
   const gap = (item.lineGap ?? defaultLineGap) * scale;
   const romanWidth = (item.romanWidthScale ?? 100) / 100;
   const romanHeight = guidanceTextHeight / 2;
   const digitFace = distanceDigitFace(item, roman, distanceFont, kind === "distance" && item.distanceDigits !== false);
   const romanLine = kind === "distance" ? line(latin, roman, x, y, 155 * scale, "0", {
-    digitFace,
+    digitFace, textWeight: item.textWeight,
   })
     : placeLine ? line(latin, roman, x, placeLine.box.y2 + gap, romanHeight * scale, "H", {
       digitFace, fromTop: true, width: romanWidth, maxWidth: item.romanWidthScale == null ? placeLine.box.x2 - placeLine.box.x1 : Infinity,
+      textWeight: item.textWeight,
     })
-      : line(latin, roman, x, y + (defaultLineGap + romanHeight) * scale, romanHeight * scale, "H", { digitFace, width: romanWidth });
+      : line(latin, roman, x, y + (defaultLineGap + romanHeight) * scale, romanHeight * scale, "H", { digitFace, width: romanWidth, textWeight: item.textWeight });
   const lines = [placeLine, romanLine].filter(Boolean);
   const rawBounds = combine(lines.map(item => item.box)) ?? { x1: x - 85, y1: y - 80, x2: x + 85, y2: y + 80 };
   const widthScale = item.widthScale / 100 || 1;
@@ -1158,11 +1164,14 @@ export function drawSign(template, items, elements, frame = frames.line, idPrefi
     const textColor = (textBox ? item.boxTextColor : item.textColor) ??
       defaultItemTextColor(item.kind, blue, Boolean(template.roadnameBase));
     const invertPictogram = whiteBoard && template.invertRoadsidePictogram && item.kind === "roadside";
-    const paths = lines.flatMap(({ path, thickPath, thickWidth, transform, fill }) => [
+    const paths = lines.flatMap(({ path, thickPath, thickWidth, weightPath, weightWidth, transform, fill }) => [
       svgNode("path", { d: path, fill: invertPictogram ? (fill === board.blue ? board.white : board.blue) : fill ?? textColor,
         ...(transform ? { transform } : {}), "fill-rule": elements[item.id].evenOdd ? "evenodd" : "nonzero" }),
       ...(thickPath ? [svgNode("path", { d: thickPath, fill: "none", stroke: fill ?? textColor,
         "stroke-width": thickWidth, "stroke-linejoin": "round", "stroke-linecap": "round",
+        ...(transform ? { transform } : {}) })] : []),
+      ...(weightPath ? [svgNode("path", { d: weightPath, fill: "none", stroke: fill ?? textColor,
+        "stroke-width": weightWidth, "stroke-linejoin": "round", "stroke-linecap": "round",
         ...(transform ? { transform } : {}) })] : []),
     ]);
     if (textTransform) group.append(svgNode("g", { transform: textTransform }, paths));

@@ -36,6 +36,7 @@ const controls = {
   japaneseFont: byId("japanese-font"), japaneseFontFile: byId("japanese-font-file"), japaneseFontStatus: byId("japanese-font-status"),
   distanceDigitStyle: byId("distance-digit-style"),
   addressKanjiWeight: byId("address-kanji-weight"),
+  textWeight: byId("text-weight"),
 };
 const kindLabel = { text: "地名・ローマ字", label: "単体テキスト", textbox: "テキストボックス", enclosure: "地名の囲い", specimen: "PDF標識", image: "貼り付け画像", route: "路線番号", distance: "距離表示", roadname: "道路通称名", expressway: "高速道路番号", noentry: "進入禁止", bridge: "橋" };
 Object.assign(kindLabel, { train: "鉄道アイコン", bus: "バスアイコン", roadside: "道の駅アイコン",
@@ -43,6 +44,7 @@ Object.assign(kindLabel, { train: "鉄道アイコン", bus: "バスアイコン
   tunnel: "トンネルアイコン", car: "車のアイコン", radio: "ラジオアイコン",
   phone: "非常電話アイコン", layby: "待避所アイコン", emergencyBay: "非常駐車帯アイコン" });
 const hasTextWidth = kind => kind === "text" || kind === "distance" || kind === "label";
+const hasTextWeight = kind => ["text", "distance", "label", "textbox", "roadname"].includes(kind);
 const hasJapaneseSpacing = kind => kind === "text" || kind === "roadname" || isPlainTextFigure(kind);
 const straightFigureKinds = { line: "直線道路", striped: "しま模様", overpass: "オーバーパス", bridge: "橋", arrow: "矢印" };
 const straightArrowKind = spec => spec?.line?.length === 2 ? spec.roadStyle ?? (spec.road ? "line" : "arrow") : null;
@@ -1159,6 +1161,9 @@ function syncInspector() {
     !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(plainText(item.place).replace(/[\u5317\u5357\u6771\u897f]/gu, ""));
   controls.addressKanjiWeight.value = item.addressKanjiWeight ?? 100;
   byId("address-kanji-weight-value").value = `${controls.addressKanjiWeight.value}%`;
+  byId("text-weight-field").hidden = !hasTextWeight(kind);
+  controls.textWeight.value = item.textWeight ?? 100;
+  byId("text-weight-value").value = `${controls.textWeight.value}%`;
   byId("box-text-field").hidden = kind !== "textbox";
   const badgeName = badgePart && selectedBadgePart === "name";
   byId("letter-spacing-field").hidden = !hasJapaneseSpacing(kind) && !badgeName;
@@ -2845,6 +2850,13 @@ controls.addressKanjiWeight.addEventListener("input", () => {
   if (!item || !controls.addressKanjiWeight.valueAsNumber) return;
   item.addressKanjiWeight = controls.addressKanjiWeight.valueAsNumber;
   byId("address-kanji-weight-value").value = `${item.addressKanjiWeight}%`;
+  refresh();
+});
+controls.textWeight.addEventListener("input", () => {
+  const item = selectedItem();
+  if (!item || !controls.textWeight.valueAsNumber) return;
+  item.textWeight = controls.textWeight.valueAsNumber;
+  byId("text-weight-value").value = `${item.textWeight}%`;
   refresh();
 });
 controls.size.addEventListener("blur", () => {
