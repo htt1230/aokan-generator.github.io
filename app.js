@@ -4317,7 +4317,8 @@ async function shareSignToX(event, pose, status) {
   status.textContent = "共有画像を作成しています。";
   let file;
   try {
-    file = await createShareImage(createCurrentSvg(), projectTitle(state), pose,
+    const artworkForShare = pose?.surface ? null : createCurrentSvg();
+    file = await createShareImage(artworkForShare, projectTitle(state), pose,
       signFileName("png").replace(/\.png$/, "-share.png"));
   } catch (error) {
     console.error("Could not create X share image", error);
