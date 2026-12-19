@@ -88,7 +88,12 @@ function drawAngledSign(context, image, pose, box) {
   const mapToCard = ([x, y]) => [box.x + box.width / 2 + (x - center[0]) * fit,
     box.y + box.height / 2 + (y - center[1]) * fit];
   const corners = affineCorners.map(mapToCard);
-  const back = local.map(([x, y]) => mapToCard(project(x, y, -6)));
+  const back = local.map(([x, y], index) => {
+    const [backX, backY] = project(x, y, -6);
+    const [frontX, frontY] = project(x, y);
+    const [affineX, affineY] = affineCorners[index];
+    return mapToCard([affineX + backX - frontX, affineY + backY - frontY]);
+  });
   const sideColors = ["#71849b", "#9aa9b8", "#526983", "#8798a9"];
   for (let index = 0; index < 4; index++) {
     const next = (index + 1) % 4;
@@ -750,7 +755,7 @@ function setupReflection(get) {
     dialog.showModal();
     stage.focus();
     resizeFace();
-    tilt(12, -23);
+    tilt(0, 0);
     try {
       const surface = document.createElement("canvas");
       const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));

@@ -42,7 +42,8 @@
 .history-buttons span, #open-start span { display: none; }
 #project-name { flex: 1; min-width: 0; text-align: center; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 13px; color: #e0ecff; margin-inline: 8px; }
 .studio #save-project { border: 1px solid #ffffff4a; }
-.studio #export-menu { background: #fff; color: #123868; padding-inline: 15px; margin-left: 4px; }
+.studio #share-to-x { border: 1px solid #ffffff4a; }  
+.studio #export-menu { background: #fff; color: #123868; padding-inline: 15px; }
 .studio #export-menu:hover { background: #eaf3ff; }
 .studio #open-reflection {
   color: #08233e;
