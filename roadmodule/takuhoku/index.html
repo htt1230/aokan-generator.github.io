@@ -1,0 +1,68 @@
+﻿<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>拓北交差点 | 道路モデルビューア</title>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <header>
+      <div class="title">
+        <svg
+          viewBox="0 0 32 32"
+          width="33"
+          height="33"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.3"
+          stroke-linejoin="round"
+        >
+          <path d="M16 2 30 10 16 18 2 10Z M2 16 16 24 30 16 M2 22 16 30 30 22" /></svg
+        ><strong>拓北交差点</strong><span>札幌市北区</span>
+      </div>
+      <div class="mode">
+        <button id="orbit" aria-pressed="true" data-icon="box">モデル観察</button
+        ><button id="walk" data-icon="walk" aria-pressed="false">歩行</button>
+      </div>
+      <div class="actions">
+        <button
+          id="grid"
+          data-icon="grid"
+          aria-label="グリッド表示"
+          title="グリッド表示"
+          aria-pressed="true"
+        ></button
+        ><button id="open" data-icon="settings" aria-expanded="false">設定</button>
+      </div>
+    </header>
+    <main><div id="loading">道路メッシュを生成中…</div></main>
+    <canvas id="axis" width="224" height="224" aria-label="座標軸"></canvas>
+    <aside hidden>
+      <div class="row">
+        <strong>モデル設定</strong><button id="close" data-icon="close" aria-label="閉じる"></button>
+      </div>
+      <div id="fields"></div>
+      <button id="reset" data-icon="reset">初期値に戻す</button>
+    </aside>
+    <nav aria-label="観察位置">
+      <button data-icon="box" aria-pressed="true">全体</button>
+      <button data-icon="top">真上</button>
+      <button data-icon="side">側面</button>
+      <button data-icon="curb">縁石</button>
+      <button data-icon="drain">排水蓋</button>
+    </nav>
+    <footer>
+      <div id="help">
+        <span>中ドラッグ <b>回転</b></span
+        ><span>Shift ＋ 中ドラッグ <b>移動</b></span
+        ><span>ホイール <b>ズーム</b></span
+        ><span>ダブルクリック <b>注視</b></span>
+      </div>
+      <div id="keys">WASD　移動　　 Shift　走行　　 Esc　観察に戻る</div>
+      <a href="README.md" target="_blank" rel="noopener">国土地理院の地図・空中写真を加工 ↗</a>
+    </footer>
+    <script type="module" src="main.js"></script>
+  </body>
+</html>

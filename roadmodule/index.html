@@ -1,0 +1,48 @@
+﻿<!doctype html>
+<html lang="ja">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link rel="icon" href="data:," />
+  <title>元町駅前交差点 ｜ 札幌市東区</title>
+  <link rel="stylesheet" href="./style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./three.module.min.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"
+      }
+    }
+  </script>
+  <body>
+    <header>
+      <b>H03</b>
+      <div><strong>元町駅前交差点</strong><small>札幌市東区　北24条東15丁目</small></div>
+    </header>
+    <nav>
+      <select id="view" aria-label="視点"></select>
+      <button id="toggle" aria-expanded="false">☷　設定</button>
+    </nav>
+    <aside hidden>
+      <div class="row">
+        <strong>シミュレーション設定</strong><button id="close" aria-label="閉じる">×</button>
+      </div>
+      <form></form>
+      <div class="row">
+        <button id="save">JSON 保存</button><button id="load">読み込み</button
+        ><button id="reset">初期化</button>
+      </div>
+      <input type="file" hidden accept=".json" />
+      <p role="alert"></p>
+    </aside>
+    <section>
+      <button id="play">読み込み中…</button
+      ><span><kbd>W A S D</kbd> 移動　<kbd>Shift</kbd> 走る　<kbd>Esc</kbd> 解除</span>
+    </section>
+    <output></output>
+    <footer>
+      <a href="./README.md" target="_blank">国土地理院資料を加工</a>　©
+      <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap contributors</a>
+    </footer>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

@@ -80,10 +80,12 @@
         <button type="button" id="open-reflection" data-icon="cube" title="3Dプレビュー" aria-label="3Dプレビュー" disabled><span>3D<span class="reflection-label-long">プレビュー</span></span></button>
         <button type="button" id="save-project" data-icon="save" title="このブラウザーに作品を保存" aria-label="作品を保存" ><span>作品を保存</span></button>
         <div class="export-wrap">
-          <button type="button" id="export-menu" data-icon="download" title="画像を書き出す" aria-label="書き出し" aria-expanded="false" aria-controls="export-options"><span>書き出し</span></button>
+          <button type="button" id="export-menu" data-icon="download" title="書き出しメニューを開く" aria-label="書き出し" aria-expanded="false" aria-controls="export-options"><span>書き出し</span></button>
           <div id="export-options" hidden>
             <button id="download" type="button" disabled><b>SVG</b>ベクター画像</button>
             <button id="download-png" type="button" disabled><b>PNG</b>サイズを指定</button>
+            <button id="download-project" type="button"><b>JSON</b>プロジェクトファイル</button>
+            <a id="share-to-x" href="https://twitter.com/intent/tweet" target="_blank" rel="noopener noreferrer"><b>X</b>に画像付きでポスト</a>
           </div>
         </div>
       </div>
@@ -237,11 +239,11 @@
       <p>北海道の地名を使った作例があり、国道番号と道道番号のマークを配置できます。地名、ローマ字、看板の寸法を変更できるので、札幌や小樽など実在する場所の作例にも、架空の道路案内標識にも使えます。</p>
       <h3>主な編集機能</h3>
       <p>矢印や道路線の追加、文字の大きさや字間の調整、路線番号の配置ができます。寸法図や写真を重ねて、配置を見比べることもできます。</p>
-      <h3>基本の使い方とSVG保存</h3>
+      <h3>作品の保存と書き出し</h3>
       <ol>
         <li>「新規作成」でテンプレートか白紙を選びます。</li>
         <li>板面の文字や図形を選んで編集します。部品を追加するときは、部品を選んで板面をクリックします。道路や矢印は始点から終点までドラッグします。</li>
-        <li>「作品を保存」でこのブラウザーに保存します。画像が必要なときは「書き出し」から、拡大しても輪郭が滑らかなSVGか、サイズを指定できるPNGを選びます。</li>
+        <li>「作品を保存」でこのブラウザーに保存します。「書き出し」からSVG、PNG、プロジェクトJSONを保存できます。X共有では看板画像を作成し、対応ブラウザーでは画像を共有シートへ渡します。それ以外では画像を保存するので、投稿画面で添付してください。3Dプレビュー内からは現在の角度を反映できます。</li>
       </ol>
     </section>
   </main>
@@ -775,6 +777,7 @@
       <div class="project-actions reflection-views">
         <button id="reflection-back" class="secondary" type="button">裏面を見る</button>
         <button id="reflection-reset" class="secondary" type="button">正面に戻す</button>
+        <a id="reflection-share-to-x" class="secondary" href="https://twitter.com/intent/tweet" target="_blank" rel="noopener noreferrer">この角度でXに共有</a>
       </div>
       <p id="reflection-status" class="feedback" role="status"></p>
     </div>

@@ -9,7 +9,7 @@ import { applyHelveticaSvg } from "./helvetica-font.js";
 import { readJapaneseFontFile, saveJapaneseFontFile } from "./japanese-font.js";
 import { contourPath, drawContours } from "./standard-contours.js";
 import { setupSignCatalog } from "./sign-catalog.js";
-import { setupSignOutput } from "./sign-output.js";
+import { createShareImage, downloadFile, setupSignOutput } from "./sign-output.js";
 import { searchKey, setupLibrary } from "./studio.js";
 import { readBoardImage } from "./image-import.js";
 
@@ -474,6 +474,45 @@ function filterProjects() {
 }
 byId("saved-search").addEventListener("input", filterProjects);
 
+const projectPreviewCache = new WeakMap();
+
+function projectPreview(entry, index) {
+  let preview = projectPreviewCache.get(entry);
+  if (!preview) {
+    const previousState = structuredClone(state);
+    try {
+      for (const key of Object.keys(state)) delete state[key];
+      Object.assign(state, restoreEditor(entry.document));
+      const template = currentTemplate();
+      const items = currentItems();
+      const sources = items.some(item => item.kind === "bridge") ? bridgeSources(template) : [];
+      const elements = Object.fromEntries(items.map(item =>
+        [item.id, itemGeometry(item, linkedBridgeSpan(item, sources))]));
+      const joined = previewRoadJoin(template);
+      const artwork = drawSign(joined ?? template, items, elements, currentFrame(), `saved-${index}-`);
+      preview = svgNode("svg", {
+        viewBox: `0 0 ${template.width} ${template.height}`,
+        width: template.width,
+        height: template.height,
+      }, [artwork.defs, artwork.painted]);
+      projectPreviewCache.set(entry, preview);
+    } finally {
+      for (const key of Object.keys(state)) delete state[key];
+      Object.assign(state, previousState);
+    }
+  }
+  return preview.cloneNode(true);
+}
+
+function renderSavedProjectPreviews() {
+  const list = byId("past-project-list");
+  for (const card of list.children) {
+    const index = Number(card.dataset.project);
+    const entry = pastProjects[index];
+    if (entry) card.querySelector(".saved-preview").replaceChildren(projectPreview(entry, index));
+  }
+}
+
 function renderStartProjects() {
   byId("resume-project").hidden = !canResume;
   byId("no-saved-projects").hidden = pastProjects.length > 0;
@@ -483,15 +522,22 @@ function renderStartProjects() {
     button.type = "button";
     button.className = "secondary";
     button.dataset.project = i;
+    const preview = document.createElement("span");
+    preview.className = "saved-preview";
+    preview.setAttribute("aria-hidden", "true");
+    preview.textContent = "プレビューを読み込み中";
     const title = document.createElement("strong");
     title.textContent = projectTitle(saved);
     const detail = document.createElement("span");
     const code = saved.junction === "blank" ? "白紙" : templates[saved.id]?.code;
     detail.textContent = [code, pastProjects[i].id ? "保存済み" : "自動退避", date.format(savedAt)].filter(Boolean).join(" ・ ");
-    button.append(title, detail);
+    button.append(preview, title, detail);
     return button;
   }));
   filterProjects();
+  if (pastProjects.length && !byId("saved-project-panel").hidden) {
+    ensureEditorFonts().then(renderSavedProjectPreviews);
+  }
 }
 
 function projectTitle(saved) {
@@ -4224,18 +4270,94 @@ svg.addEventListener("keydown", event => {
 
 function setOutputDisabled(disabled, previewDisabled = disabled) {
   controls.download.disabled = byId("download-png").disabled = disabled;
-  byId("export-menu").disabled = disabled;
   byId("open-reflection").disabled = previewDisabled;
 }
 
-const openReflection = setupSignOutput(byId, () => {
+const signFileName = extension => state.junction === "cross"
+  ? `aokan-${state.id}.${extension}` : `aokan-${state.id}-${state.junction}.${extension}`;
+const createCurrentSvg = () => {
   const template = currentTemplate();
   return svgNode("svg", {
     viewBox: `0 0 ${template.width} ${template.height}`,
     width: `${template.width}mm`, height: `${template.height}mm`,
   }, [artwork.defs.cloneNode(true), artwork.painted.cloneNode(true)]);
-}, currentTemplate, extension => state.junction === "cross" ? `aokan-${state.id}.${extension}`
-  : `aokan-${state.id}-${state.junction}.${extension}`);
+};
+const openReflection = setupSignOutput(byId, createCurrentSvg, currentTemplate, signFileName);
+byId("download-project").addEventListener("click", () => {
+  const projectFile = {
+    format: "aokan-generator-project",
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    document: structuredClone(state),
+  };
+  downloadFile(
+    new Blob([JSON.stringify(projectFile, null, 2)], { type: "application/json;charset=utf-8" }),
+    signFileName("json"),
+  );
+});
+function xIntentUrl() {
+  const shareUrl = new URL("https://twitter.com/intent/tweet");
+  shareUrl.searchParams.set("text", `「${projectTitle(state)}」を道路看板工房で作成しました。\n#道路看板工房`);
+  shareUrl.searchParams.set("url", document.querySelector('link[rel="canonical"]').href);
+  return shareUrl;
+}
+function canShareImageFile() {
+  try {
+    const file = new File([""], "aokan-share.png", { type: "image/png" });
+    return typeof navigator.share === "function" && navigator.canShare?.({ files: [file] }) === true;
+  } catch {
+    return false;
+  }
+}
+async function shareSignToX(event, pose, status) {
+  const intentUrl = xIntentUrl();
+  event.currentTarget.href = intentUrl.href;
+  const nativeFileShare = canShareImageFile();
+  if (nativeFileShare) event.preventDefault();
+  status.textContent = "共有画像を作成しています。";
+  let file;
+  try {
+    file = await createShareImage(createCurrentSvg(), projectTitle(state), pose,
+      signFileName("png").replace(/\.png$/, "-share.png"));
+  } catch (error) {
+    console.error("Could not create X share image", error);
+    status.textContent = "共有画像を作成できませんでした。もう一度お試しください。";
+    return;
+  }
+  if (!nativeFileShare) {
+    downloadFile(file, file.name);
+    status.textContent = "共有画像を保存しました。Xの投稿画面で画像を添付して投稿してください。";
+    return;
+  }
+  try {
+    await navigator.share({
+      files: [file],
+      title: "道路看板工房",
+      text: `「${projectTitle(state)}」を道路看板工房で作成しました。\n#道路看板工房\n${document.querySelector('link[rel="canonical"]').href}`,
+    });
+    status.textContent = "画像を共有しました。Xの投稿画面で内容を確認して投稿してください。";
+  } catch (error) {
+    if (error.name === "AbortError") {
+      status.textContent = "共有をキャンセルしました。";
+      return;
+    }
+    console.error("Could not share X image", error);
+    downloadFile(file, file.name);
+    window.open(intentUrl.href, "_blank", "noopener,noreferrer");
+    status.textContent = "共有画像を保存しました。Xの投稿画面で画像を添付して投稿してください。";
+  }
+}
+byId("share-to-x").addEventListener("click", event =>
+  shareSignToX(event, null, byId("project-feedback")));
+byId("reflection-share-to-x").addEventListener("click", event => {
+  const pose = openReflection.shareSnapshot();
+  if (!pose) {
+    event.preventDefault();
+    byId("reflection-status").textContent = "3Dプレビューの準備ができてから共有してください。";
+    return;
+  }
+  shareSignToX(event, pose, byId("reflection-status"));
+});
 byId("showcase-preview").addEventListener("click", () => {
   const sign = currentShowcaseSign();
   if (sign) openReflection(sign.template, () => sign.svg.cloneNode(true));

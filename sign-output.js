@@ -33,6 +33,175 @@ export async function rasterize(file, canvas, width, height) {
   }
 }
 
+function roundedRect(context, x, y, width, height, radius) {
+  context.beginPath();
+  context.moveTo(x + radius, y);
+  context.arcTo(x + width, y, x + width, y + height, radius);
+  context.arcTo(x + width, y + height, x, y + height, radius);
+  context.arcTo(x, y + height, x, y, radius);
+  context.arcTo(x, y, x + width, y, radius);
+  context.closePath();
+}
+
+function polygon(context, points) {
+  context.beginPath();
+  context.moveTo(...points[0]);
+  for (const point of points.slice(1)) context.lineTo(...point);
+  context.closePath();
+}
+
+function drawImageTriangle(context, image, source, destination) {
+  const [[x0, y0], [x1, y1], [x2, y2]] = source;
+  const [[X0, Y0], [X1, Y1], [X2, Y2]] = destination;
+  const determinant = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+  if (!determinant) return;
+  const a = ((X1 - X0) * (y2 - y0) - (X2 - X0) * (y1 - y0)) / determinant;
+  const c = ((x1 - x0) * (X2 - X0) - (x2 - x0) * (X1 - X0)) / determinant;
+  const b = ((Y1 - Y0) * (y2 - y0) - (Y2 - Y0) * (y1 - y0)) / determinant;
+  const d = ((x1 - x0) * (Y2 - Y0) - (x2 - x0) * (Y1 - Y0)) / determinant;
+  const e = X0 - a * x0 - c * y0;
+  const f = Y0 - b * x0 - d * y0;
+  context.save();
+  polygon(context, destination);
+  context.clip();
+  context.transform(a, b, c, d, e, f);
+  context.drawImage(image, 0, 0);
+  context.restore();
+}
+
+function drawImageQuad(context, image, corners) {
+  const width = image.width, height = image.height;
+  drawImageTriangle(context, image, [[0, 0], [width, 0], [width, height]], corners.slice(0, 3));
+  drawImageTriangle(context, image, [[0, 0], [width, height], [0, height]],
+    [corners[0], corners[2], corners[3]]);
+}
+
+function drawAngledSign(context, image, pose, box) {
+  const scale = Math.min(box.width / image.width, box.height / image.height);
+  const width = image.width * scale, height = image.height * scale;
+  const zoom = Math.max(0.45, Math.min(3, pose.zoom || 1));
+  const pitch = (pose.pitch || 0) * Math.PI / 180;
+  const yaw = (pose.yaw || 0) * Math.PI / 180;
+  const perspective = Math.max(1000, width * 1.8, height * 1.8, zoom * Math.hypot(width, height) * 0.72);
+  // Match the CSS board's X/Y rotation and perspective projection.
+  const project = (x, y, z = 0) => {
+    const rotatedX = Math.cos(yaw) * x + Math.sin(yaw) * z;
+    const rotatedZ = -Math.sin(yaw) * x + Math.cos(yaw) * z;
+    const rotatedY = Math.cos(pitch) * y - Math.sin(pitch) * rotatedZ;
+    const depth = Math.sin(pitch) * y + Math.cos(pitch) * rotatedZ;
+    const perspectiveScale = perspective / (perspective - zoom * depth);
+    return [rotatedX * zoom * perspectiveScale, rotatedY * zoom * perspectiveScale];
+  };
+  const local = [[-width / 2, -height / 2], [width / 2, -height / 2],
+    [width / 2, height / 2], [-width / 2, height / 2]];
+  const projected = local.map(([x, y]) => project(x, y));
+  const minX = Math.min(...projected.map(([x]) => x)), maxX = Math.max(...projected.map(([x]) => x));
+  const minY = Math.min(...projected.map(([, y]) => y)), maxY = Math.max(...projected.map(([, y]) => y));
+  const offsetX = box.x + (box.width - (maxX - minX)) / 2 - minX;
+  const offsetY = box.y + (box.height - (maxY - minY)) / 2 - minY;
+  const corners = projected.map(([x, y]) => [x + offsetX, y + offsetY]);
+  const back = local.map(([x, y]) => {
+    const [px, py] = project(x, y, -6);
+    return [px + offsetX, py + offsetY];
+  });
+  const sideColors = ["#71849b", "#9aa9b8", "#526983", "#8798a9"];
+  for (let index = 0; index < 4; index++) {
+    const next = (index + 1) % 4;
+    polygon(context, [corners[index], corners[next], back[next], back[index]]);
+    context.fillStyle = sideColors[index];
+    context.fill();
+  }
+  context.save();
+  context.shadowColor = "#00000070";
+  context.shadowBlur = 26;
+  context.shadowOffsetX = 0;
+  context.shadowOffsetY = 16;
+  polygon(context, corners);
+  context.fillStyle = "#183d73";
+  context.fill();
+  context.restore();
+  drawImageQuad(context, image, corners);
+  polygon(context, corners);
+  context.strokeStyle = "#d7e0e8";
+  context.lineWidth = 2;
+  context.stroke();
+}
+
+export async function createShareImage(artwork, title, pose, fileName = "aokan-share.png") {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1200;
+  canvas.height = 675;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Share image canvas unavailable");
+
+  const background = context.createLinearGradient(0, 0, 1200, 675);
+  background.addColorStop(0, pose ? "#101b2c" : "#ffffff");
+  background.addColorStop(1, pose ? "#080d16" : "#edf3f9");
+  context.fillStyle = background;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+
+  let surface = pose?.surface;
+  if (!surface) {
+    const viewBox = artwork.viewBox.baseVal;
+    if (!(viewBox.width > 0 && viewBox.height > 0)) throw new Error("Sign artwork needs a viewBox");
+    surface = document.createElement("canvas");
+    const scale = 1200 / Math.max(viewBox.width, viewBox.height);
+    await rasterize(artwork, surface, Math.max(1, Math.round(viewBox.width * scale)),
+      Math.max(1, Math.round(viewBox.height * scale)));
+  }
+
+  if (pose) {
+    drawAngledSign(context, surface, pose, { x: 585, y: 64, width: 570, height: 525 });
+  } else {
+    const box = { x: 585, y: 64, width: 570, height: 525 };
+    const scale = Math.min(box.width / surface.width, box.height / surface.height);
+    const width = surface.width * scale, height = surface.height * scale;
+    const x = box.x + (box.width - width) / 2, y = box.y + (box.height - height) / 2;
+    context.save();
+    context.shadowColor = "#112b4b38";
+    context.shadowBlur = 22;
+    context.shadowOffsetY = 12;
+    roundedRect(context, x - 5, y - 5, width + 10, height + 10, 5);
+    context.fillStyle = "#aebac7";
+    context.fill();
+    context.restore();
+    context.drawImage(surface, x, y, width, height);
+    roundedRect(context, x - 2, y - 2, width + 4, height + 4, 4);
+    context.strokeStyle = "#b8c2cd";
+    context.lineWidth = 2;
+    context.stroke();
+  }
+
+  context.fillStyle = pose ? "#dce8f8" : "#18283d";
+  context.font = "600 19px 'Yu Gothic UI', 'Meiryo', sans-serif";
+  context.fillText("道路標識をつくろう", 66, 205);
+  roundedRect(context, 62, 250, 432, 88, 5);
+  context.fillStyle = "#17458b";
+  context.fill();
+  context.strokeStyle = "#ffffff";
+  context.lineWidth = 2;
+  context.stroke();
+  context.fillStyle = "#ffffff";
+  context.font = "500 43px 'Yu Gothic UI', 'Meiryo', sans-serif";
+  context.fillText("道路看板工房", 80, 310);
+  context.fillStyle = pose ? "#f5f8fd" : "#18202b";
+  context.font = "500 35px 'Yu Gothic UI', 'Meiryo', sans-serif";
+  context.fillText("で作成しました。", 72, 405);
+  context.fillStyle = pose ? "#aabbd2" : "#59697c";
+  context.font = "600 21px 'Yu Gothic UI', 'Meiryo', sans-serif";
+  context.fillText(title, 72, 452, 455);
+  context.fillStyle = pose ? "#8eb9f7" : "#245b9f";
+  context.font = "600 19px 'Yu Gothic UI', 'Meiryo', sans-serif";
+  context.fillText("#道路看板工房", 72, 610);
+  context.fillStyle = pose ? "#9ba9bd" : "#738196";
+  context.font = "500 16px 'Yu Gothic UI', 'Meiryo', sans-serif";
+  context.fillText("htt1230.github.io/aokan-generator.github.io", 72, 640);
+
+  const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+  if (!blob) throw new Error("Share image encoding failed");
+  return new File([blob], fileName, { type: "image/png" });
+}
+
 export function setupSignOutput(get, createSvg, getSize, fileName) {
   for (const button of document.querySelectorAll("[data-close-dialog]")) {
     button.addEventListener("click", () => button.closest("dialog").close());
@@ -677,5 +846,7 @@ function setupReflection(get) {
     event.preventDefault();
     tilt(pitch + step[0], yaw + step[1]);
   });
+  openReflection.shareSnapshot = () => bitmap && dialog.open
+    ? { surface: face, pitch, yaw, zoom } : null;
   return openReflection;
 }

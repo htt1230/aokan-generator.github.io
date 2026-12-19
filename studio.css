@@ -57,9 +57,13 @@
   border-radius: 12px; padding: 6px; border: 1px solid var(--line); background: white;
   box-shadow: 0 10px 36px #0f243d25; color: var(--ink);
 }
-.studio #export-options button { width: 100%; justify-content: start; padding: 12px; gap: 12px; }
+.studio #export-options :is(button,a) { display: flex; width: 100%; justify-content: start; padding: 12px; gap: 12px; }
 .studio #export-options button:hover:enabled { background: var(--tint); }
+.studio #export-options a { color: inherit; text-decoration: none; }
+.studio #export-options a:hover { background: var(--tint); }
+#export-options #share-to-x { display: flex; width: 100%; align-items: center; padding: 12px; gap: 12px; }
 #export-options b { color: var(--blue); min-width: 34px; }
+.reflection-dialog #reflection-share-to-x { display: inline-flex; align-items: center; min-height: 38px; padding: 5px 11px; text-decoration: none; }
 .studio .project-tabs { flex-wrap: nowrap; gap: 4px; }
 .studio .project-tabs [role=tab][aria-selected=true] { background: #ffffff24; color: white; }
 :root:has(.studio .start-screen:not([hidden]) .showcase:not([hidden])) {
@@ -295,9 +299,14 @@
 .studio .start-guide { padding-top: 28px; border-top: 1px solid var(--line); max-width: 100%; color: var(--muted); font-size: 14px; }
 .studio .start-guide p { max-width: 78ch; }
 .studio .project-list { grid-template-columns: repeat(auto-fit,minmax(min(100%,320px),1fr)); gap: 12px; }
-.studio .project-list button { display: grid; gap: 8px; text-align: left; width: 100%; padding: 20px; overflow-wrap: anywhere; }
+.studio .project-list button { display: grid; gap: 8px; text-align: left; width: 100%; padding: 12px; overflow-wrap: anywhere; }
 .studio .project-list strong { font-size: 16px; color: var(--ink); }
 .studio .project-list span { font-weight: 500; color: var(--muted); }
+.studio .project-list .saved-preview {
+  display: grid; place-items: center; min-height: 148px; padding: 8px; overflow: hidden;
+  border-radius: 8px; background: #e7edf4; color: var(--muted); font-size: 12px; text-align: center;
+}
+.studio .saved-preview svg { display: block; width: auto; max-width: 100%; height: 132px; filter: drop-shadow(0 4px 5px #132f5624); }
 .studio:has(#new-project-panel[hidden]) .start-guide { display: none; }
 
 /* The canvas keeps its own viewport. Neither sidebar scrolls the document. */
@@ -577,6 +586,8 @@
   .studio .start-choices { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
   .studio .start-preview { height: 124px; }
   .studio .start-preview :is(img,svg) { height: 94px; }
+  .studio .project-list .saved-preview { min-height: 112px; }
+  .studio .saved-preview svg { height: 96px; }
   .studio .start-card strong, .studio .start-card > span:last-child { padding-inline: 10px; }
   .studio .start-card strong { font-size: 13px; }
   .studio .start-card > span:last-child { font-size: 11px; }
