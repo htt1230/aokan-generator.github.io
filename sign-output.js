@@ -50,32 +50,6 @@ function polygon(context, points) {
   context.closePath();
 }
 
-function drawImageTriangle(context, image, source, destination) {
-  const [[x0, y0], [x1, y1], [x2, y2]] = source;
-  const [[X0, Y0], [X1, Y1], [X2, Y2]] = destination;
-  const determinant = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
-  if (!determinant) return;
-  const a = ((X1 - X0) * (y2 - y0) - (X2 - X0) * (y1 - y0)) / determinant;
-  const c = ((x1 - x0) * (X2 - X0) - (x2 - x0) * (X1 - X0)) / determinant;
-  const b = ((Y1 - Y0) * (y2 - y0) - (Y2 - Y0) * (y1 - y0)) / determinant;
-  const d = ((x1 - x0) * (Y2 - Y0) - (x2 - x0) * (Y1 - Y0)) / determinant;
-  const e = X0 - a * x0 - c * y0;
-  const f = Y0 - b * x0 - d * y0;
-  context.save();
-  polygon(context, destination);
-  context.clip();
-  context.transform(a, b, c, d, e, f);
-  context.drawImage(image, 0, 0);
-  context.restore();
-}
-
-function drawImageQuad(context, image, corners) {
-  const width = image.width, height = image.height;
-  drawImageTriangle(context, image, [[0, 0], [width, 0], [width, height]], corners.slice(0, 3));
-  drawImageTriangle(context, image, [[0, 0], [width, height], [0, height]],
-    [corners[0], corners[2], corners[3]]);
-}
-
 function drawAngledSign(context, image, pose, box) {
   const scale = Math.min(box.width / image.width, box.height / image.height);
   const width = image.width * scale, height = image.height * scale;
@@ -95,15 +69,26 @@ function drawAngledSign(context, image, pose, box) {
   const local = [[-width / 2, -height / 2], [width / 2, -height / 2],
     [width / 2, height / 2], [-width / 2, height / 2]];
   const projected = local.map(([x, y]) => project(x, y));
-  const minX = Math.min(...projected.map(([x]) => x)), maxX = Math.max(...projected.map(([x]) => x));
-  const minY = Math.min(...projected.map(([, y]) => y)), maxY = Math.max(...projected.map(([, y]) => y));
-  const offsetX = box.x + (box.width - (maxX - minX)) / 2 - minX;
-  const offsetY = box.y + (box.height - (maxY - minY)) / 2 - minY;
-  const corners = projected.map(([x, y]) => [x + offsetX, y + offsetY]);
-  const back = local.map(([x, y]) => {
-    const [px, py] = project(x, y, -6);
-    return [px + offsetX, py + offsetY];
-  });
+  const center = projected.reduce(([x, y], point) => [x + point[0] / 4, y + point[1] / 4], [0, 0]);
+  const averageVector = (first, second) => [
+    ((projected[first[1]][0] - projected[first[0]][0]) + (projected[second[1]][0] - projected[second[0]][0])) / 2,
+    ((projected[first[1]][1] - projected[first[0]][1]) + (projected[second[1]][1] - projected[second[0]][1])) / 2,
+  ];
+  const horizontal = averageVector([0, 1], [3, 2]);
+  const vertical = averageVector([0, 3], [1, 2]);
+  const affineCorners = [
+    [center[0] - horizontal[0] / 2 - vertical[0] / 2, center[1] - horizontal[1] / 2 - vertical[1] / 2],
+    [center[0] + horizontal[0] / 2 - vertical[0] / 2, center[1] + horizontal[1] / 2 - vertical[1] / 2],
+    [center[0] + horizontal[0] / 2 + vertical[0] / 2, center[1] + horizontal[1] / 2 + vertical[1] / 2],
+    [center[0] - horizontal[0] / 2 + vertical[0] / 2, center[1] - horizontal[1] / 2 + vertical[1] / 2],
+  ];
+  const minX = Math.min(...affineCorners.map(([x]) => x)), maxX = Math.max(...affineCorners.map(([x]) => x));
+  const minY = Math.min(...affineCorners.map(([, y]) => y)), maxY = Math.max(...affineCorners.map(([, y]) => y));
+  const fit = Math.min(1, box.width / (maxX - minX), box.height / (maxY - minY));
+  const mapToCard = ([x, y]) => [box.x + box.width / 2 + (x - center[0]) * fit,
+    box.y + box.height / 2 + (y - center[1]) * fit];
+  const corners = affineCorners.map(mapToCard);
+  const back = local.map(([x, y]) => mapToCard(project(x, y, -6)));
   const sideColors = ["#71849b", "#9aa9b8", "#526983", "#8798a9"];
   for (let index = 0; index < 4; index++) {
     const next = (index + 1) % 4;
@@ -120,11 +105,29 @@ function drawAngledSign(context, image, pose, box) {
   context.fillStyle = "#183d73";
   context.fill();
   context.restore();
-  drawImageQuad(context, image, corners);
+  const [topLeft, topRight, , bottomLeft] = corners;
+  const a = (topRight[0] - topLeft[0]) / image.width;
+  const b = (topRight[1] - topLeft[1]) / image.width;
+  const c = (bottomLeft[0] - topLeft[0]) / image.height;
+  const d = (bottomLeft[1] - topLeft[1]) / image.height;
+  context.save();
+  context.transform(a, b, c, d, topLeft[0], topLeft[1]);
+  context.drawImage(image, 0, 0);
+  context.restore();
   polygon(context, corners);
   context.strokeStyle = "#d7e0e8";
   context.lineWidth = 2;
   context.stroke();
+}
+
+let shareWordmark;
+function loadShareWordmark() {
+  if (!shareWordmark) {
+    const image = new Image();
+    image.src = new URL("./assets/aokan-wordmark.svg", import.meta.url).href;
+    shareWordmark = image.decode().then(() => image);
+  }
+  return shareWordmark;
 }
 
 export async function createShareImage(artwork, title, pose, fileName = "aokan-share.png") {
@@ -172,18 +175,8 @@ export async function createShareImage(artwork, title, pose, fileName = "aokan-s
     context.stroke();
   }
 
-  context.fillStyle = pose ? "#dce8f8" : "#18283d";
-  context.font = "600 19px 'Yu Gothic UI', 'Meiryo', sans-serif";
-  context.fillText("道路標識をつくろう", 66, 205);
-  roundedRect(context, 62, 250, 432, 88, 5);
-  context.fillStyle = "#17458b";
-  context.fill();
-  context.strokeStyle = "#ffffff";
-  context.lineWidth = 2;
-  context.stroke();
-  context.fillStyle = "#ffffff";
-  context.font = "500 43px 'Yu Gothic UI', 'Meiryo', sans-serif";
-  context.fillText("道路看板工房", 80, 310);
+  const wordmark = await loadShareWordmark();
+  context.drawImage(wordmark, 62, 250, 432, 85.4);
   context.fillStyle = pose ? "#f5f8fd" : "#18202b";
   context.font = "500 35px 'Yu Gothic UI', 'Meiryo', sans-serif";
   context.fillText("で作成しました。", 72, 405);
@@ -193,9 +186,6 @@ export async function createShareImage(artwork, title, pose, fileName = "aokan-s
   context.fillStyle = pose ? "#8eb9f7" : "#245b9f";
   context.font = "600 19px 'Yu Gothic UI', 'Meiryo', sans-serif";
   context.fillText("#道路看板工房", 72, 610);
-  context.fillStyle = pose ? "#9ba9bd" : "#738196";
-  context.font = "500 16px 'Yu Gothic UI', 'Meiryo', sans-serif";
-  context.fillText("htt1230.github.io/aokan-generator.github.io", 72, 640);
 
   const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
   if (!blob) throw new Error("Share image encoding failed");
