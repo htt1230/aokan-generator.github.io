@@ -56,7 +56,9 @@ function drawAngledSign(context, image, pose, box) {
   const zoom = Math.max(0.45, Math.min(3, pose.zoom || 1));
   const pitch = (pose.pitch || 0) * Math.PI / 180;
   const yaw = (pose.yaw || 0) * Math.PI / 180;
-  const perspective = Math.max(1000, width * 1.8, height * 1.8, zoom * Math.hypot(width, height) * 0.72);
+  const perspective = pose.perspective && pose.boardWidth
+    ? pose.perspective * width / pose.boardWidth
+    : Math.max(1000, width * 1.8, height * 1.8, zoom * Math.hypot(width, height) * 0.72);
   // Match the CSS board's X/Y rotation and perspective projection.
   const project = (x, y, z = 0) => {
     const rotatedX = Math.cos(yaw) * x + Math.sin(yaw) * z;
@@ -842,6 +844,6 @@ function setupReflection(get) {
     tilt(pitch + step[0], yaw + step[1]);
   });
   openReflection.shareSnapshot = () => bitmap && dialog.open
-    ? { surface: face, pitch, yaw, zoom } : null;
+    ? { surface: face, pitch, yaw, zoom, perspective, boardWidth: board.clientWidth } : null;
   return openReflection;
 }
