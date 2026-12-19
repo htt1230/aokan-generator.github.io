@@ -50,6 +50,99 @@ function polygon(context, points) {
   context.closePath();
 }
 
+function drawPerspectiveSurface(context, image, vertices) {
+  const surface = document.createElement("canvas");
+  surface.width = 1200;
+  surface.height = 675;
+  const gl = surface.getContext("webgl", {
+    alpha: true,
+    antialias: true,
+    preserveDrawingBuffer: true,
+  });
+  if (!gl) return false;
+
+  const compileShader = (type, source) => {
+    const shader = gl.createShader(type);
+    if (!shader) throw new Error("Unable to create share image shader");
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      const message = gl.getShaderInfoLog(shader);
+      gl.deleteShader(shader);
+      throw new Error(`Unable to compile share image shader: ${message}`);
+    }
+    return shader;
+  };
+  const vertexShader = compileShader(gl.VERTEX_SHADER, `
+    attribute vec4 position;
+    attribute vec2 textureCoordinate;
+    varying vec2 uv;
+    void main() {
+      gl_Position = position;
+      uv = textureCoordinate;
+    }
+  `);
+  const fragmentShader = compileShader(gl.FRAGMENT_SHADER, `
+    precision mediump float;
+    uniform sampler2D signTexture;
+    varying vec2 uv;
+    void main() {
+      gl_FragColor = texture2D(signTexture, uv);
+    }
+  `);
+  const program = gl.createProgram();
+  if (!program) throw new Error("Unable to create share image program");
+  gl.attachShader(program, vertexShader);
+  gl.attachShader(program, fragmentShader);
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    throw new Error(`Unable to link share image program: ${gl.getProgramInfoLog(program)}`);
+  }
+
+  const positionBuffer = gl.createBuffer();
+  const textureBuffer = gl.createBuffer();
+  const texture = gl.createTexture();
+  if (!positionBuffer || !textureBuffer || !texture) {
+    throw new Error("Unable to create share image buffers");
+  }
+  const textureCoordinates = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  const positions = vertices.flatMap(([x, y, w]) => {
+    const clipX = x / 1200 * 2 - 1;
+    const clipY = 1 - y / 675 * 2;
+    return [clipX * w, clipY * w, 0, w];
+  });
+  gl.useProgram(program);
+  gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(positions), gl.STATIC_DRAW);
+  const positionLocation = gl.getAttribLocation(program, "position");
+  gl.enableVertexAttribArray(positionLocation);
+  gl.vertexAttribPointer(positionLocation, 4, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, textureBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(textureCoordinates.flat()), gl.STATIC_DRAW);
+  const textureLocation = gl.getAttribLocation(program, "textureCoordinate");
+  gl.enableVertexAttribArray(textureLocation);
+  gl.vertexAttribPointer(textureLocation, 2, gl.FLOAT, false, 0, 0);
+
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+  gl.uniform1i(gl.getUniformLocation(program, "signTexture"), 0);
+  gl.viewport(0, 0, surface.width, surface.height);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.drawArrays(gl.TRIANGLE_FAN, 0, 4);
+  gl.finish();
+  context.drawImage(surface, 0, 0);
+  surface.width = 0;
+  surface.height = 0;
+  return true;
+}
+
 function drawAngledSign(context, image, pose, box) {
   const scale = Math.min(box.width / image.width, box.height / image.height);
   const width = image.width * scale, height = image.height * scale;
@@ -59,43 +152,26 @@ function drawAngledSign(context, image, pose, box) {
   const perspective = pose.perspective && pose.boardWidth
     ? pose.perspective * width / pose.boardWidth
     : Math.max(1000, width * 1.8, height * 1.8, zoom * Math.hypot(width, height) * 0.72);
-  // Match the CSS board's X/Y rotation and perspective projection.
   const project = (x, y, z = 0) => {
     const rotatedX = Math.cos(yaw) * x + Math.sin(yaw) * z;
     const rotatedZ = -Math.sin(yaw) * x + Math.cos(yaw) * z;
     const rotatedY = Math.cos(pitch) * y - Math.sin(pitch) * rotatedZ;
     const depth = Math.sin(pitch) * y + Math.cos(pitch) * rotatedZ;
     const perspectiveScale = perspective / (perspective - zoom * depth);
-    return [rotatedX * zoom * perspectiveScale, rotatedY * zoom * perspectiveScale];
+    return [rotatedX * zoom * perspectiveScale, rotatedY * zoom * perspectiveScale, 1 / perspectiveScale];
   };
   const local = [[-width / 2, -height / 2], [width / 2, -height / 2],
     [width / 2, height / 2], [-width / 2, height / 2]];
   const projected = local.map(([x, y]) => project(x, y));
   const center = projected.reduce(([x, y], point) => [x + point[0] / 4, y + point[1] / 4], [0, 0]);
-  const averageVector = (first, second) => [
-    ((projected[first[1]][0] - projected[first[0]][0]) + (projected[second[1]][0] - projected[second[0]][0])) / 2,
-    ((projected[first[1]][1] - projected[first[0]][1]) + (projected[second[1]][1] - projected[second[0]][1])) / 2,
-  ];
-  const horizontal = averageVector([0, 1], [3, 2]);
-  const vertical = averageVector([0, 3], [1, 2]);
-  const affineCorners = [
-    [center[0] - horizontal[0] / 2 - vertical[0] / 2, center[1] - horizontal[1] / 2 - vertical[1] / 2],
-    [center[0] + horizontal[0] / 2 - vertical[0] / 2, center[1] + horizontal[1] / 2 - vertical[1] / 2],
-    [center[0] + horizontal[0] / 2 + vertical[0] / 2, center[1] + horizontal[1] / 2 + vertical[1] / 2],
-    [center[0] - horizontal[0] / 2 + vertical[0] / 2, center[1] - horizontal[1] / 2 + vertical[1] / 2],
-  ];
-  const minX = Math.min(...affineCorners.map(([x]) => x)), maxX = Math.max(...affineCorners.map(([x]) => x));
-  const minY = Math.min(...affineCorners.map(([, y]) => y)), maxY = Math.max(...affineCorners.map(([, y]) => y));
+  const minX = Math.min(...projected.map(([x]) => x)), maxX = Math.max(...projected.map(([x]) => x));
+  const minY = Math.min(...projected.map(([, y]) => y)), maxY = Math.max(...projected.map(([, y]) => y));
   const fit = Math.min(1, box.width / (maxX - minX), box.height / (maxY - minY));
   const mapToCard = ([x, y]) => [box.x + box.width / 2 + (x - center[0]) * fit,
     box.y + box.height / 2 + (y - center[1]) * fit];
-  const corners = affineCorners.map(mapToCard);
-  const back = local.map(([x, y], index) => {
-    const [backX, backY] = project(x, y, -6);
-    const [frontX, frontY] = project(x, y);
-    const [affineX, affineY] = affineCorners[index];
-    return mapToCard([affineX + backX - frontX, affineY + backY - frontY]);
-  });
+  const vertices = projected.map(([x, y, w], index) => [...mapToCard([x, y]), w]);
+  const corners = vertices.map(([x, y]) => [x, y]);
+  const back = local.map(([x, y]) => mapToCard(project(x, y, -6)));
   const sideColors = ["#71849b", "#9aa9b8", "#526983", "#8798a9"];
   for (let index = 0; index < 4; index++) {
     const next = (index + 1) % 4;
@@ -112,15 +188,17 @@ function drawAngledSign(context, image, pose, box) {
   context.fillStyle = "#183d73";
   context.fill();
   context.restore();
-  const [topLeft, topRight, , bottomLeft] = corners;
-  const a = (topRight[0] - topLeft[0]) / image.width;
-  const b = (topRight[1] - topLeft[1]) / image.width;
-  const c = (bottomLeft[0] - topLeft[0]) / image.height;
-  const d = (bottomLeft[1] - topLeft[1]) / image.height;
-  context.save();
-  context.transform(a, b, c, d, topLeft[0], topLeft[1]);
-  context.drawImage(image, 0, 0);
-  context.restore();
+  if (!drawPerspectiveSurface(context, image, vertices)) {
+    const [topLeft, topRight, , bottomLeft] = corners;
+    const a = (topRight[0] - topLeft[0]) / image.width;
+    const b = (topRight[1] - topLeft[1]) / image.width;
+    const c = (bottomLeft[0] - topLeft[0]) / image.height;
+    const d = (bottomLeft[1] - topLeft[1]) / image.height;
+    context.save();
+    context.transform(a, b, c, d, topLeft[0], topLeft[1]);
+    context.drawImage(image, 0, 0);
+    context.restore();
+  }
   polygon(context, corners);
   context.strokeStyle = "#d7e0e8";
   context.lineWidth = 2;
