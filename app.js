@@ -4270,6 +4270,7 @@ svg.addEventListener("keydown", event => {
 
 function setOutputDisabled(disabled, previewDisabled = disabled) {
   controls.download.disabled = byId("download-png").disabled = disabled;
+  byId("share-to-x").disabled = disabled;
   byId("open-reflection").disabled = previewDisabled;
 }
 
@@ -4295,69 +4296,108 @@ byId("download-project").addEventListener("click", () => {
     signFileName("json"),
   );
 });
-function xIntentUrl() {
-  const shareUrl = new URL("https://twitter.com/intent/tweet");
-  shareUrl.searchParams.set("text", `「${projectTitle(state)}」を道路看板工房で作成しました。\n#道路看板工房`);
-  shareUrl.searchParams.set("url", document.querySelector('link[rel="canonical"]').href);
-  return shareUrl;
-}
-function canShareImageFile() {
+const xShareDialog = byId("x-share-dialog");
+const xSharePreview = byId("x-share-preview"), xShareText = byId("x-share-text"), xShareStatus = byId("x-share-status");
+const xShareCopyImage = byId("x-share-copy-image"), xShareSaveImage = byId("x-share-save-image");
+const xShareNative = byId("x-share-native");
+let xShare;
+
+function canShareImageFile(file) {
   try {
-    const file = new File([""], "aokan-share.png", { type: "image/png" });
     return typeof navigator.share === "function" && navigator.canShare?.({ files: [file] }) === true;
   } catch {
     return false;
   }
 }
-async function shareSignToX(event, pose, status) {
-  const intentUrl = xIntentUrl();
-  event.currentTarget.href = intentUrl.href;
-  const nativeFileShare = canShareImageFile();
-  if (nativeFileShare) event.preventDefault();
-  status.textContent = "共有画像を作成しています。";
-  let file;
+async function openXShare(pose = null) {
+  if (xShareDialog.open) return;
+  if (xShare?.previewUrl) URL.revokeObjectURL(xShare.previewUrl);
+  const title = projectTitle(state);
+  const message = `「${title}」を道路看板工房で作成しました。\n#道路看板工房`;
+  const url = document.querySelector('link[rel="canonical"]').href;
+  const intent = new URL("https://twitter.com/intent/tweet");
+  intent.searchParams.set("text", message);
+  intent.searchParams.set("url", url);
+  const share = { text: `${message}\n${url}` };
+  xShare = share;
+  xShareText.value = share.text;
+  byId("x-share-intent").href = intent.href;
+  xShareCopyImage.disabled = xShareSaveImage.disabled = xShareNative.disabled = true;
+  xShareNative.hidden = true;
+  xSharePreview.hidden = true;
+  xShareStatus.textContent = "共有画像を作成しています。";
+  xShareDialog.showModal();
   try {
-    const artworkForShare = pose?.surface ? null : createCurrentSvg();
-    file = await createShareImage(artworkForShare, projectTitle(state), pose,
+    const file = await createShareImage(pose?.surface ? null : createCurrentSvg(), title, pose,
       signFileName("png").replace(/\.png$/, "-share.png"));
+    if (xShare !== share || !xShareDialog.open) return;
+    share.file = file;
+    share.previewUrl = URL.createObjectURL(file);
+    xSharePreview.src = share.previewUrl;
+    xSharePreview.hidden = false;
+    xShareCopyImage.disabled = xShareSaveImage.disabled = false;
+    xShareNative.hidden = xShareNative.disabled = !canShareImageFile(file);
+    xShareStatus.textContent = "";
   } catch (error) {
     console.error("Could not create X share image", error);
-    status.textContent = "共有画像を作成できませんでした。もう一度お試しください。";
-    return;
-  }
-  if (!nativeFileShare) {
-    downloadFile(file, file.name);
-    status.textContent = "共有画像を保存しました。Xの投稿画面で画像を添付して投稿してください。";
-    return;
-  }
-  try {
-    await navigator.share({
-      files: [file],
-      title: "道路看板工房",
-      text: `「${projectTitle(state)}」を道路看板工房で作成しました。\n#道路看板工房\n${document.querySelector('link[rel="canonical"]').href}`,
-    });
-    status.textContent = "画像を共有しました。Xの投稿画面で内容を確認して投稿してください。";
-  } catch (error) {
-    if (error.name === "AbortError") {
-      status.textContent = "共有をキャンセルしました。";
-      return;
-    }
-    console.error("Could not share X image", error);
-    downloadFile(file, file.name);
-    window.open(intentUrl.href, "_blank", "noopener,noreferrer");
-    status.textContent = "共有画像を保存しました。Xの投稿画面で画像を添付して投稿してください。";
+    if (xShare === share) xShareStatus.textContent = "共有画像を作成できませんでした。";
   }
 }
-byId("share-to-x").addEventListener("click", event =>
-  shareSignToX(event, null, byId("project-feedback")));
-byId("reflection-share-to-x").addEventListener("click", event => {
+
+xShareDialog.addEventListener("close", () => {
+  if (xShareDialog.open) return;
+  if (xShare?.previewUrl) URL.revokeObjectURL(xShare.previewUrl);
+  xSharePreview.removeAttribute("src");
+  xShare = null;
+});
+byId("x-share-copy-text").addEventListener("click", async () => {
+  const share = xShare;
+  if (!share) return;
+  try {
+    await navigator.clipboard.writeText(share.text);
+    if (xShare === share) xShareStatus.textContent = "投稿文をコピーしました。";
+  } catch {
+    if (xShare !== share) return;
+    xShareText.focus();
+    xShareText.select();
+    xShareStatus.textContent = "投稿文を選択しました。Ctrl+C または ⌘C でコピーしてください。";
+  }
+});
+xShareCopyImage.addEventListener("click", async () => {
+  const share = xShare;
+  if (!share?.file) return;
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": share.file })]);
+    if (xShare === share) xShareStatus.textContent = "画像をコピーしました。Xの投稿欄に貼り付けてください。";
+  } catch {
+    if (xShare === share) {
+      xShareStatus.textContent = "画像をコピーできませんでした。「PNGで保存」で画像を保存し、Xで添付してください。";
+    }
+  }
+});
+xShareSaveImage.addEventListener("click", () => {
+  const file = xShare?.file;
+  if (file) downloadFile(file, file.name);
+});
+xShareNative.addEventListener("click", async () => {
+  const share = xShare;
+  if (!share?.file) return;
+  try {
+    await navigator.share({ files: [share.file], title: "道路看板工房", text: share.text });
+  } catch (error) {
+    if (error.name !== "AbortError" && xShare === share) {
+      xShareStatus.textContent = "共有できませんでした。画像をコピーするか、PNGで保存してください。";
+    }
+  }
+});
+byId("share-to-x").addEventListener("click", () => openXShare());
+byId("reflection-share-to-x").addEventListener("click", () => {
   const pose = openReflection.shareSnapshot();
   if (!pose) {
-    event.preventDefault();
     byId("reflection-status").textContent = "3Dプレビューの準備ができてから共有してください。";
     return;
   }
-  shareSignToX(event, pose, byId("reflection-status"));
+  openXShare(pose);
 });
 byId("showcase-preview").addEventListener("click", () => {
   const sign = currentShowcaseSign();

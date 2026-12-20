@@ -7,6 +7,7 @@ import { materials } from './materials.js'
 import { point } from './surface.js'
 import { panel, restoreSettings } from './panel.js'
 import { WalkingMotion } from './walking.js'
+import { projectNorth } from './north-extension.js'
 
 const $ = (selector) => document.querySelector(selector)
 function showProgress(percent, message) {
@@ -38,6 +39,18 @@ await loadingStage(5, '交差点データを読み込み中')
 const response = await fetch('./junction.json', { signal: AbortSignal.timeout(30000) })
 if (!response.ok) throw new Error('交差点データ HTTP ' + response.status)
 const data = await response.json()
+const northResponse = await fetch('./north-extension.json', { signal: AbortSignal.timeout(30000) })
+if (!northResponse.ok) throw new Error('延伸データ HTTP ' + northResponse.status)
+data.northExtension = { ...await northResponse.json(), bearing: data.bearing }
+const [terminalX, terminalZ] = projectNorth(data.northExtension, [364, 118])
+const eastResponse = await fetch('./survey/sapporo/kita-ku/ainosato/barato-fukui-east-sections.json', { signal: AbortSignal.timeout(30000) })
+if (!eastResponse.ok) throw new Error('東側の延伸データ HTTP ' + eastResponse.status)
+data.eastArterial = await eastResponse.json()
+const [eastX, eastZ] = projectNorth(data.northExtension, [1119 + 256, 240])
+const westResponse = await fetch('./survey/sapporo/kita-ku/barato/barato-fukui-west-sections.json', { signal: AbortSignal.timeout(30000) })
+if (!westResponse.ok) throw new Error('西側の延伸データ HTTP ' + westResponse.status)
+data.westArterial = await westResponse.json()
+const [westX, westZ] = projectNorth(data.northExtension, [-4828, 360])
 data.extension ??= { meters: 100 }
 data.display.headBob ??= true
 data.display.headBobAmount ??= 1
@@ -62,7 +75,7 @@ scene.add(sun)
 renderer.toneMapping = T.ACESFilmicToneMapping
 renderer.toneMappingExposure = 1.05
 
-const plane = new T.Mesh(new T.PlaneGeometry(3000, 3000), new T.MeshStandardMaterial({ color: 0x777e80 }))
+const plane = new T.Mesh(new T.PlaneGeometry(10000, 10000), new T.MeshStandardMaterial({ color: 0x777e80 }))
 plane.rotation.x = -Math.PI / 2
 plane.position.y = -0.44
 const grid = { value: +data.display.grid }
@@ -108,7 +121,7 @@ const { updateStreetLights, signals, poleBases, signFace, guidePosition } = awai
 
 await loadingStage(62, '道路メッシュを生成中')
 const meshSteps = buildSteps(data, mats, poleBases)
-const meshTotal = data.arms.length + 1 + Object.keys(mats).length
+const meshTotal = data.arms.length + 4 + Object.keys(mats).length
 let meshCompleted = 0
 let step = meshSteps.next()
 while (!step.done) {
@@ -174,6 +187,9 @@ const views = [
   [0, 0.04, 0, 36, 53, 54],
   [...guidePosition.toArray(), 123, -31, 5.6],
   [-4.99, 6, 14.55, 141, -21, 2.15],
+  [terminalX / 2, 0, terminalZ / 2, data.bearing, 90, Math.abs(terminalZ) + 75],
+  [(terminalX+eastX)/2, 0, (terminalZ+eastZ)/2, data.bearing, 90, 520],
+  [(terminalX+westX)/2, 0, (terminalZ+westZ)/2, data.bearing, 90, 2250],
 ]
 let yaw, pitch, radius, aspect, selected
 const buttons = [...document.querySelectorAll('nav button')]
@@ -197,11 +213,15 @@ function orbit() {
     .set(Math.sin(yaw) * c, Math.sin(pitch), Math.cos(yaw) * c)
     .multiplyScalar(camera === ortho ? 70 : radius)
     .add(target)
+  if (camera === perspective) {
+    camera.near = Math.max(0.012, radius / 12000)
+    camera.far = Math.max(1200, radius * 3)
+  }
   camera.up.set(0, 1, 0)
   if (pitch >= Math.PI / 2 - 0.00001) camera.up.set(-Math.sin(yaw), 0, -Math.cos(yaw))
   camera.lookAt(target)
   const shift =
-    camera === ortho ? (pitch > 1.55 ? 0.055 : 0) : 0.036 * Math.min(1, radius / 48) * Math.sin(pitch * 2)
+    camera === ortho ? (pitch > 1.55 && selected !== 10 ? 0.055 : 0) : 0.036 * Math.min(1, radius / 48) * Math.sin(pitch * 2)
   const w = host.clientWidth,
     h = host.clientHeight
   if (camera === ortho) {
@@ -230,7 +250,7 @@ function select(n) {
     yaw = (-i * 90 - s * 90 + 32) * radians
     radius = Math.max(radius, drains.length * 2.45)
   }
-  camera = n === 1 || n === 2 ? ortho : perspective
+  camera = n === 1 || n === 2 || n >= 10 ? ortho : perspective
   camera.fov = 43
   mark(n)
   orbit()
@@ -291,7 +311,8 @@ canvas.addEventListener('wheel', (e) => {
   if (walking) return
   e.preventDefault()
   const p = hit(e.clientX, e.clientY)
-  const next = T.MathUtils.clamp(radius * Math.exp(Math.sign(e.deltaY) * 0.133), 0.12, Math.max(440, 350 / Math.min(1, aspect)))
+  const maxRadius = Math.max(440, Math.abs(westX-eastX)*1.25) / Math.min(1,aspect)
+  const next = T.MathUtils.clamp(radius * Math.exp(Math.sign(e.deltaY) * 0.133), 0.12, maxRadius)
   if (p && next < radius) target.lerp(p, 1 - next / radius)
   radius = next
   mark(-1)
@@ -332,6 +353,8 @@ document.addEventListener('pointerlockchange', () => {
     camera.up.set(0, 1, 0)
     walkZoomFov = walkFov
     camera.fov = walkZoomFov
+    camera.near = 0.012
+    camera.far = 1200
     stepPhase = stepWeight = sprintWeight = 0
     camera.updateProjectionMatrix()
     camera.position.set(spawn.x, floor(spawn.x, spawn.z) + 1.65, spawn.z)
@@ -378,9 +401,9 @@ function walk(dt) {
   v.normalize().applyAxisAngle(T.Object3D.DEFAULT_UP, walkYaw).multiplyScalar(speed)
   const extension = data.extension.meters
   const bounds = {
-    minX: -data.arms[3].end - extension - 4,
-    maxX: data.arms[1].end + extension + 4,
-    minZ: -data.arms[0].end - extension - 4,
+    minX: Math.min(-data.arms[3].end - extension - 4, westX - 45),
+    maxX: Math.max(data.arms[1].end + extension + 4, eastX + 42),
+    minZ: Math.min(terminalZ - 26, -520),
     maxZ: data.arms[2].end + extension + 4,
   }
   const previousX = motion.x, previousZ = motion.z

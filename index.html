@@ -88,7 +88,7 @@
             
           </div>
         </div>
-        <button type="button" id="share-to-x" href="https://twitter.com/intent/tweet" target="_blank" rel="noopener noreferrer" title="このブラウザーに作品を保存"><img width="19" height="19" src="./assets/icons/logo-white.png" alt="X"></button>
+        <button type="button" id="share-to-x" aria-label="Xで共有" title="Xで共有"><img width="19" height="19" src="./assets/icons/logo-white.png" alt=""></button>
       </div>
     </div>
   </header>
@@ -244,7 +244,7 @@
       <ol>
         <li>「新規作成」でテンプレートか白紙を選びます。</li>
         <li>板面の文字や図形を選んで編集します。部品を追加するときは、部品を選んで板面をクリックします。道路や矢印は始点から終点までドラッグします。</li>
-        <li>「作品を保存」でこのブラウザーに保存します。「書き出し」からSVG、PNG、プロジェクトJSONを保存できます。X共有では看板画像を作成し、対応ブラウザーでは画像を共有シートへ渡します。それ以外では画像を保存するので、投稿画面で添付してください。3Dプレビュー内からは現在の角度を反映できます。</li>
+        <li>「作品を保存」でこのブラウザーに保存します。「書き出し」からSVG、PNG、プロジェクトJSONを保存できます。X共有では画像と投稿文をコピーできます。画像をPNGで保存して添付することもできます。3Dプレビュー内からは現在の角度を反映できます。</li>
       </ol>
     </section>
   </main>
@@ -778,10 +778,29 @@
       <div class="project-actions reflection-views">
         <button id="reflection-back" class="secondary" type="button">裏面を見る</button>
         <button id="reflection-reset" class="secondary" type="button">正面に戻す</button>
-        <a id="reflection-share-to-x" class="secondary" href="https://twitter.com/intent/tweet" target="_blank" rel="noopener noreferrer"><img width="19" height="19" src="./assets/icons/logo-white.png" alt="X"></a>
+        <button id="reflection-share-to-x" class="secondary" type="button" aria-label="Xで共有" title="Xで共有"><img width="19" height="19" src="./assets/icons/logo-white.png" alt=""></button>
       </div>
       <p id="reflection-status" class="feedback" role="status"></p>
     </div>
+  </dialog>
+  <dialog id="x-share-dialog" class="project-dialog" aria-labelledby="x-share-title">
+    <header class="project-dialog-actions">
+      <h2 id="x-share-title">Xで共有</h2>
+      <button type="button" class="secondary" data-close-dialog>閉じる</button>
+    </header>
+    <img id="x-share-preview" width="1200" height="675" alt="Xに投稿する看板画像" hidden>
+    <div class="project-actions">
+      <button id="x-share-copy-image" type="button" class="secondary" disabled>画像をコピー</button>
+      <button id="x-share-save-image" type="button" class="secondary" disabled>PNGで保存</button>
+    </div>
+    <label for="x-share-text">投稿文</label>
+    <textarea id="x-share-text" rows="3" readonly></textarea>
+    <div class="project-actions">
+      <button id="x-share-copy-text" type="button" class="secondary">投稿文をコピー</button>
+      <a id="x-share-intent" target="_blank" rel="noopener noreferrer">Xを開く</a>
+      <button id="x-share-native" type="button" class="secondary" hidden disabled>画像付きで共有</button>
+    </div>
+    <p id="x-share-status" class="feedback" role="status"></p>
   </dialog>
   <dialog id="reference-dialog" aria-labelledby="reference-title">
     <h2 id="reference-title">設計図・写真の板面の四隅を指定</h2>

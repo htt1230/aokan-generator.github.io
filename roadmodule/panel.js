@@ -200,7 +200,7 @@ export function panel(data, defaults, updateModel) {
     [
       'extension',
       '道路の仮延伸',
-      [['meters', '各方向の延伸距離', 0, 100, 5, 'm']],
+      [['meters', '東・南・西の延伸距離', 0, 100, 5, 'm']],
     ],
     [
       'curb',

@@ -1,0 +1,67 @@
+{
+  "id": "himawari-barato-fukui",
+  "name": "ひまわり通・茨戸福移通",
+  "coordinates": [
+    43.1596524,
+    141.3808894
+  ],
+  "aerial": {
+    "url": "https://maps.gsi.go.jp/#18/43.1596524/141.3808894/&base=seamlessphoto&ls=seamlessphoto&disp=1",
+    "layer": "seamlessphoto",
+    "captureDate": null,
+    "accessedDate": null,
+    "tiles": [
+      [
+        18,
+        234022,
+        96165
+      ]
+    ]
+  },
+  "streetView": [
+    {
+      "url": "https://www.google.com/maps/@?api=1&map_action=pano&pano=xggle56UG5uMHxzWHAvEaw&heading=190.92",
+      "captureDate": "2024-06",
+      "headingDegrees": 190.92,
+      "position": [
+        43.1595208,
+        141.3809167
+      ],
+      "accessedDate": "2026-12-21"
+    }
+  ],
+  "storedImages": [],
+  "address": "札幌市北区 拓北8条2丁目／篠路町拓北付近",
+  "coordinateMethod": "写真上の概算",
+  "confirmed": [
+    "T字路、3方向の横断歩道、分離帯、配電・通信線、車両用信号"
+  ],
+  "estimated": [
+    "停止線の位置・幅、縁石寸法、柱や変圧器の位置"
+  ],
+  "unknown": [
+    "排水設備の型と位置",
+    "信号周期"
+  ],
+  "measurements": {
+    "file": "north-extension.json",
+    "fields": [
+      "sections",
+      "terminalOutline",
+      "terminalCrossings",
+      "terminalStopLines",
+      "utilities"
+    ]
+  },
+  "model": {
+    "files": [
+      "north-extension.json",
+      "north-extension.js",
+      "fixtures.js"
+    ],
+    "status": "partial",
+    "remaining": [
+      "終端信号機"
+    ]
+  }
+}

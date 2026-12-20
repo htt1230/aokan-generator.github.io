@@ -281,7 +281,7 @@ export async function materials(data, manager, beforeProcedural = () => {}) {
         'varying vec2 worldXZ; uniform sampler2D patchMap;\n' +
         shader.fragmentShader.replace(
           '#include <color_fragment>',
-          '#include <color_fragment>\n float mask=texture2D(patchMap,worldXZ/48.+.5).r;' + code,
+          '#include <color_fragment>\n float mask=1.; if(all(lessThan(abs(worldXZ),vec2(24.)))) mask=texture2D(patchMap,worldXZ/48.+.5).r;' + code,
         )
     }
   }

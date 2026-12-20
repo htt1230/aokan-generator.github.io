@@ -1,5 +1,6 @@
 import { kyosan } from './kyosan.js'
 import * as T from './three.module.min.js'
+import { northAlignment } from './north-extension.js'
 
 // Corner and approach directions checked against the June 2024 panorama.
 // Pole offsets and arm lengths remain estimates from the crossing outlines.
@@ -263,7 +264,7 @@ export async function fixtures(scene, data, concrete, manager, beforeGeometry = 
     last[axis] = data.arms[alongX ? 1 : 2].end
     first.y -= 0.2
     last.y -= 0.18
-    cable(first, points[0], 0.035, r, -1)
+    if (alongX || !data.northExtension) cable(first, points[0], 0.035, r, -1)
     cable(...points, sag, r)
     cable(points[1], last, 0.03, r, 1)
   }
@@ -289,6 +290,62 @@ export async function fixtures(scene, data, concrete, manager, beforeGeometry = 
     )
     cable(vec([anchor.position.x, y, anchor.position.z]), vec([-11.55, y, 5.27]), 0.11, 0.017)
     cable(vec([-11.55, y, 5.27]), vec([4.92, y, 13.15]), 0.36, 0.017)
+  }
+
+  if (data.northExtension) {
+    const { section } = northAlignment(data)
+    const layout = data.northExtension.utilities
+    const feeders = layout.west.map(([d, inset, cans]) =>
+      distribution(section(d)[0] - inset, -d, 0, cans))
+    const telecom = layout.east.map(([d, inset]) => {
+      const mast = post(section(d)[1] + inset, -d, 8.1, 0.155, 0.095, pole)
+      for (const y of [6.35, 6.61, 7.3]) rod(mast, band, [0,y-0.04,0], [0,y+0.04,0], 0.15)
+      return mast
+    })
+    function span(a, b, u, y, radius) {
+      const start = a.localToWorld(vec([u, y, 0]))
+      const finish = b.localToWorld(vec([u, y, 0]))
+      const length = start.distanceTo(finish)
+      cable(start, finish, length * length * (radius > 0.02 ? 0.00048 : 0.00061), radius)
+    }
+    feeders.forEach((frame, i) => {
+      const previous = feeders[i-1] ?? nw
+      for (const u of [-0.89,-0.23,0.89]) span(previous, frame, u, 11.91, 0.014)
+      for (const u of [-0.48,0.48]) {
+        span(previous, frame, u, 9.3, 0.016)
+        span(previous, frame, u, 7.03, 0.035)
+      }
+    })
+    telecom.forEach((mast, i) => {
+      for (const y of [6.35, 6.61, 7.3]) span(telecom[i-1] ?? ne, mast, 0, y, y === 7.3 ? 0.015 : 0.032)
+    })
+    for (const [left, right] of layout.crossings) {
+      cable(feeders[left].localToWorld(vec([0.48,7.03,0])), telecom[right].localToWorld(vec([0,7.3,0])), 0.24, 0.019)
+    }
+    // The residential crossing has a separate east-west distribution span.
+    const branchPole = distribution(section(184.7)[3] - 0.45, -184.7, -Math.PI / 2, [])
+    const westTap = feeders[5]
+    for (const u of [-0.89, -0.23, 0.89]) {
+      cable(westTap.localToWorld(vec([u,11.91,0])), branchPole.localToWorld(vec([u,11.91,0])), 0.29, 0.014)
+    }
+    span(westTap, branchPole, 0, 7.03, 0.026)
+    // Opposite verge of the arterial, with the high and low runs above the junction.
+    const farWest = distribution(-16.2, -322.55, -Math.PI / 2, [])
+    const farEast = distribution(17.35, -322.45, -Math.PI / 2, [])
+    for (const u of [-0.89, -0.23, 0.89]) {
+      span(farWest, farEast, u, 11.91, 0.014)
+      cable(feeders.at(-1).localToWorld(vec([u,11.91,0])), farWest.localToWorld(vec([u,11.91,0])), 0.48, 0.014)
+    }
+    for (const u of [-0.48, 0.48]) {
+      span(farWest, farEast, u, 9.3, 0.016)
+      span(farWest, farEast, u, 7.03, 0.032)
+    }
+    for (const i of [0, 4, 8]) {
+      const frame = feeders[i]
+      const foot = [-0.47, 0.2, 2.65]
+      rod(frame, steel, [0, 9, 0], foot, 0.013)
+      rod(frame, yellow, [-0.353, 2.4, 1.9875], foot, 0.042)
+    }
   }
 
   // Both distribution frames have local +X toward the carriageway.

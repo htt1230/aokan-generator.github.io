@@ -2,6 +2,8 @@
 import { point, clamp, mix } from './surface.js'
 import { openings, drain } from './drain.js'
 import { addManholes } from './manhole.js'
+import { addNorthExtension } from './north-extension.js'
+import { addEastArterial, addWestArterial } from './arterial.js'
 import { curbDetails, tuft, poleGrass } from './curb-detail.js'
 
 const xyz = ([x, z], y) => [x, y, z]
@@ -67,7 +69,7 @@ function paintRoad(road, line, data) {
     const [stop, w] = arm.stop
     const rects = [
       [arm.center, arm.center + w, stop - stopWidth / 2, stop + stopWidth / 2],
-      [arm.center - centerWidth / 2, arm.center + centerWidth / 2, d + length / 2, arm.end + extension],
+      [arm.center - centerWidth / 2, arm.center + centerWidth / 2, d + length / 2, arm.end + (i === 0 && data.northExtension ? 0 : extension)],
     ]
     for (let n = 0; n < count; n++) {
       const u = offset + (n - (count - 1) / 2) * pitch
@@ -121,10 +123,12 @@ function sidewalk(path, layers, k, segment, center = null, holes = [], start = 0
   const total = samples.at(-1).length
   const stations = [0, total]
   if (simple) {
+    if (options.spacing) for (let d = options.spacing; d < total; d += options.spacing) stations.push(d)
     // The hypothetical continuation keeps the cross-section, with enough
     // stations near the join to finish any existing driveway ramp.
     for (let d = 0.14; d < Math.min(4, total); d += 0.14) stations.push(d)
     if (total > 4) stations.push(4)
+    if (options.endRamp) for (let d = 0.14; d < Math.min(4, total); d += 0.14) stations.push(total-d)
   } else {
     for (let d = 0.14; d < total; d += 0.14) stations.push(d)
     for (let d = k.length; d < total; d += k.length) stations.push(d - k.joint, d - k.joint * 0.5, d)
@@ -191,6 +195,7 @@ function sidewalk(path, layers, k, segment, center = null, holes = [], start = 0
   for (const d of stations.sort((a, b) => a - b)) {
     if (prev && d - lastD < 0.00001) continue
     const row = section(d)
+    if (options.outline) options.outline.push([row.rim[0][0], row.rim[0][2]])
     if (prev) {
       if (center) layers.road.triangle(center, prev.rim[0], row.rim[0])
       const rimSegments = row.rim.length - 1
@@ -249,6 +254,8 @@ export function* buildSteps(data, mats, poleBases = []) {
   const peak = 0.018 + 4.5 * data.slope
   const center = [0, peak, 0]
   for (const [i, arm] of data.arms.entries()) {
+    const measuredNorth = i === 0 && data.northExtension
+    const extra = measuredNorth ? 0 : extension
     const next = data.arms[(i + 1) % 4],
       corner = data.corners[i],
       prior = data.corners[(i + 3) % 4]
@@ -263,7 +270,7 @@ export function* buildSteps(data, mats, poleBases = []) {
       const outerStart = side < 0 ? prior.cut[1] : corner.cut[0]
       const pos = (x, d, y = 0) => xyz(at(edge - side * x, d), height(x) + y)
       const holes = openings(data, i, side)
-      const end = arm.end + extension
+      const end = arm.end + extra
       const ds = [...new Set([arm.start, arm.end, end, ...holes.flatMap((o) => [o.start, o.end])])].sort((a, b) => a - b)
       const xs = [
         ...new Set([0, 0.06, 0.28, 0.63, 1.2, reach, ...holes.flatMap((o) => [o.min, o.max])]),
@@ -272,7 +279,7 @@ export function* buildSteps(data, mats, poleBases = []) {
         const x0 = xs[col - 1],
           x1 = xs[col]
         road.triangle(center, pos(x0, arm.start), pos(x1, arm.start))
-        wall(slab, pos(x0, end), pos(x1, end))
+        if (!measuredNorth) wall(slab, pos(x0, end), pos(x1, end))
         for (let n = 1; n < ds.length; n++) {
           const a = ds[n - 1],
             b = ds[n]
@@ -296,9 +303,9 @@ export function* buildSteps(data, mats, poleBases = []) {
         null,
         holes,
         arm.start,
-        { endCap: extension === 0 },
+        { endCap: !measuredNorth && extra === 0 },
       )
-      if (extension > 0) {
+      if (extra > 0) {
         sidewalk(
           (t) => {
             const d = mix(arm.end, end, t)
@@ -337,5 +344,17 @@ export function* buildSteps(data, mats, poleBases = []) {
   poleGrass(layers.grass, group.getObjectByName('walk'), poleBases, k)
   if (layers.grass.positions.length) group.add(layers.grass.mesh('grass', mats.grass))
   yield '縁石と柱の根元の草'
+  if (data.northExtension) {
+    addNorthExtension(group, data, mats, Layer, sidewalk, wall)
+    yield 'ひまわり通・茨戸福移通'
+  }
+  if (data.eastArterial) {
+    addEastArterial(group, data, mats, Layer, sidewalk, wall)
+    yield '茨戸福移通・あいの里循環通'
+  }
+  if (data.westArterial) {
+    addWestArterial(group, data, mats, Layer, sidewalk, wall)
+    yield '茨戸福移通・国道231号'
+  }
   return group
 }
