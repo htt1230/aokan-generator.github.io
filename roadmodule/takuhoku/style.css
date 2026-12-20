@@ -137,6 +137,8 @@ main canvas {
   pointer-events: none;
 }
 nav {
+  max-width: calc(100vw - 12px);
+  overflow-x: auto;
   position: fixed;
   bottom: calc(var(--foot) + 23px);
   left: 50%;
@@ -309,3 +311,89 @@ select {
     height: 78px;
   }
 }
+
+#conditions {
+  position: fixed;
+  top: calc(var(--bar) + 14px);
+  left: 16px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px;
+  color-scheme: dark;
+  background: #171d25eb;
+  border: 1px solid #ffffff29;
+  border-radius: 10px;
+  box-shadow: 0 3px 18px #0002;
+}
+#conditions input, #conditions select, #play {
+  background: transparent;
+  border: 0;
+  color: #f3f6f9;
+  font: 13px system-ui;
+  padding: 5px;
+}
+#conditions option { background: #232b35; }
+#conditions input { border-left: 1px solid #ffffff29; }
+#play { width: 28px; cursor: pointer; }
+#solar {
+  display: block;
+  margin-top: 8px;
+  white-space: pre-line;
+  font-size: 13px;
+  line-height: 1.9;
+  font-variant-numeric: tabular-nums;
+}
+.walking #conditions { display: none; }
+@media (max-width: 570px) {
+  #conditions { left: 5px; gap: 0; padding: 2px; }
+  #conditions input, #conditions select { font-size: 12px; padding: 3px; }
+  #axis { top: calc(var(--bar) + 60px); }
+  nav button { padding-inline: clamp(2px, calc(7vw - 21px), 6px); }
+}
+
+#loading {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  background: #191e25e8;
+  padding: 20px;
+}
+#loading[hidden], #loading-retry[hidden] { display: none; }
+.loading-card {
+  display: grid;
+  gap: 13px;
+  width: min(100%, 440px);
+  padding: 26px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: var(--panel);
+  box-shadow: 0 18px 50px #0004;
+}
+.loading-card strong { font-size: 17px; }
+.loading-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: baseline;
+}
+#loading-percent, #loading-elapsed { font-variant-numeric: tabular-nums; white-space: nowrap; }
+#loading-percent { color: var(--accent); font-weight: 650; }
+.loading-meta { font-size: 12px; color: #adb6c1; }
+#loading-note { overflow-wrap: anywhere; }
+#loading-progress {
+  width: 100%;
+  height: 9px;
+  appearance: none;
+  border: 0;
+  border-radius: 5px;
+  background: #10151b;
+  overflow: hidden;
+}
+#loading-progress::-webkit-progress-bar { background: #10151b; }
+#loading-progress::-webkit-progress-value { background: var(--accent); border-radius: 5px; }
+#loading-progress::-moz-progress-bar { background: var(--accent); border-radius: 5px; }
+#loading-retry { justify-self: end; border: 1px solid var(--border); }
+.loading-error #loading-percent { color: #ff8087; }

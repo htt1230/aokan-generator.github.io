@@ -111,10 +111,56 @@ function patchMask(data) {
   return mask
 }
 
-export function materials(data) {
-  const road = pavement(104, 815),
-    walk = pavement(131, 609),
-    concrete = pavement(173, 941)
+async function asphalt(id, meters, brightness, loader) {
+  const [map, normalMap, roughnessMap] = await Promise.all(
+    ['diff', 'nor_gl', 'rough'].map(async (channel) => {
+      const filename = 'asphalt_' + id + '_' + channel + '_2k.jpg'
+      const texture = await loader.loadAsync('./assets/' + filename).catch(() => {
+        throw new Error('舗装素材を読み込めません: ' + filename)
+      })
+      texture.colorSpace = channel === 'diff' ? T.SRGBColorSpace : T.NoColorSpace
+      texture.wrapS = texture.wrapT = T.RepeatWrapping
+      texture.anisotropy = 8
+      return texture
+    }),
+  )
+  const mat = new T.MeshStandardMaterial({
+    map,
+    normalMap,
+    roughnessMap,
+    vertexColors: true,
+    side: T.DoubleSide,
+  })
+  mat.userData = { meters, normalMap, brightness }
+  return mat
+}
+
+export function setPavement(mats, display, wet) {
+  for (const mat of [mats.road, mats.walk, mats.line]) {
+    const surface = mat === mats.line ? mats.road : mat
+    const { meters, normalMap, brightness } = surface.userData
+    const enabled = display.normals ? normalMap : null
+    if (mat.normalMap !== enabled) {
+      mat.normalMap = enabled
+      mat.needsUpdate = true
+    }
+    const paint = mat === mats.line
+    mat.normalScale.setScalar(display.normal * (paint ? 0.4 : 1) * (1 - wet * 0.22))
+    mat.roughness = (paint ? 0.85 : display.roughness) * (1 - wet * (mat === mats.walk ? 0.46 : 0.61))
+    if (paint) continue
+    for (const tex of [mat.map, normalMap, mat.roughnessMap])
+      tex.repeat.setScalar(4 / (meters * display.scale))
+    mat.color.setScalar(brightness * (1 - 0.46 * wet))
+  }
+}
+
+export async function materials(data, manager, beforeProcedural = () => {}) {
+  const loader = new T.TextureLoader(manager)
+  const [road, walk] = await Promise.all([asphalt('01', 2.08, 1.32, loader), asphalt('02', 3, 1.58, loader)])
+  await beforeProcedural()
+  const concrete = pavement(155, 941)
+  for (const map of [concrete.map, concrete.normalMap, concrete.roughnessMap, concrete.aoMap])
+    map.repeat.setScalar(2.4)
   const age = agedSurface(),
     patches = patchMask(data)
   for (const mat of [road, walk]) {
@@ -124,11 +170,37 @@ export function materials(data) {
         'uniform sampler2D ageMap;\n' +
         shader.fragmentShader.replace(
           '#include <map_fragment>',
-          '#include <map_fragment>\n diffuseColor.rgb*=texture2D(ageMap,vMapUv*0.14).rgb;',
+          `#include <map_fragment>
+          float gray = dot(diffuseColor.rgb, vec3(.299,.587,.114));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(gray), .74);
+          diffuseColor.rgb *= vec3(1.04,1.,.954);
+          diffuseColor.rgb *= texture2D(ageMap,vMapUv*0.27).rgb;`,
         )
     }
   }
-  concrete.normalScale.setScalar(0.34)
+  const ageWalk = walk.onBeforeCompile
+  walk.onBeforeCompile = (shader) => {
+    ageWalk(shader)
+    shader.vertexShader =
+      'varying vec2 pavementXZ;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\n pavementXZ=position.xz;',
+      )
+    shader.fragmentShader =
+      'varying vec2 pavementXZ;\n' +
+      shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+      vec2 patchDist = abs(pavementXZ - vec2(-6.1,-15.3)) - vec2(.53,.88);
+      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.145,.136,.119),.31);
+      float border = max(patchDist.x,patchDist.y) + .08*(diffuseColor.r-.2);
+      diffuseColor.rgb *= .74+.26*smoothstep(-.009,.009,border);
+      float sand = (1.-smoothstep(.74,.9,vColor.r))*smoothstep(.05,.25,diffuseColor.r);
+      diffuseColor.rgb += sand*vec3(.055,.035,.015);`,
+      )
+  }
+  concrete.normalScale.setScalar(0.24)
   concrete.roughness = 0.86
   concrete.color.set(0xfff7e8)
   const paint = pattern(1024, (c, r) => {
@@ -161,7 +233,7 @@ export function materials(data) {
     const existing = mat.onBeforeCompile
     const code =
       mat === road
-        ? 'diffuseColor.rgb*=mask;'
+        ? 'diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.098,.095,.091),.2)*mask;'
         : `
  if(mask<.79)discard;
  float loss=smoothstep(0.07,0.21,abs(worldXZ.y));
@@ -188,22 +260,39 @@ export function materials(data) {
         )
     }
   }
-  const zinc = standard(0xc0c5c6, 0.49, 0.74)
+  const zinc = standard(0xc0c5c6, 0.38, 0.81)
   zinc.vertexColors = true
-  zinc.roughnessMap = walk.roughnessMap
-  zinc.normalMap = walk.normalMap
-  zinc.normalScale.setScalar(0.16)
+  zinc.roughnessMap = concrete.roughnessMap
+  zinc.normalMap = concrete.normalMap
+  zinc.normalScale.setScalar(0.08)
+  const iron = standard(0x966f54, 0.79, 0.28)
+  iron.vertexColors = true
+  iron.map = pattern(512, (ctx, random) => {
+    ctx.fillStyle = '#e7d8c7'
+    ctx.fillRect(0, 0, 512, 512)
+    for (let i = 0; i < 45000; i++) {
+      ctx.fillStyle = i % 3 ? '#622d1933' : '#fff9e666'
+      ctx.fillRect(random() * 512, random() * 512, 1 + random() * 4, 1 + random() * 4)
+    }
+  })
+  iron.map.repeat.setScalar(9)
+  iron.normalMap = concrete.normalMap
+  iron.normalScale.setScalar(0.32)
   const slab = standard(0x9a9b9b)
   slab.map = walk.map
   const joint = standard(0x494641)
+  const grass = standard(0xffffff, 0.91)
+  grass.vertexColors = true
   return {
     road,
     walk,
     concrete,
     line,
     zinc,
+    iron,
     slab,
     joint,
+    grass,
     void: standard(0x111416),
     rust: standard(0x625b50, 0.76, 0.35),
   }
