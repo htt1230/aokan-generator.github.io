@@ -9,6 +9,7 @@ const probeDistance = 0.12
 const heightProbe = 0.35
 const encounterDistance = 0.46
 const fallDuration = 1.35
+const slideDuration = 0.42
 
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
 function smooth(t) {
@@ -35,12 +36,23 @@ export class WalkingMotion {
     this.velocityY = 0
     this.grounded = true
     this.fallTime = null
+    this.slideVelocityX = 0
+    this.slideVelocityZ = 0
     this.stepEncounter = null
   }
 
   update(dt, velocityX, velocityZ, jump, floor, bounds) {
     if (this.fallTime !== null) {
+      const before = Math.min(this.fallTime, slideDuration)
       this.fallTime += dt
+      const after = Math.min(this.fallTime, slideDuration)
+      // Integrate a linear loss of speed so the slide covers the same distance at any frame rate.
+      const slide = (after - before) * (1 - (before + after) / (2 * slideDuration))
+      if (slide > 0) {
+        this.x = clamp(this.x + this.slideVelocityX * slide, bounds.minX, bounds.maxX)
+        this.z = clamp(this.z + this.slideVelocityZ * slide, bounds.minZ, bounds.maxZ)
+        this.y = floor(this.x, this.z)
+      }
       if (this.fallTime >= fallDuration) this.fallTime = null
       return
     }
@@ -93,6 +105,8 @@ export class WalkingMotion {
             this.stepEncounter = { x: this.x, z: this.z, dirX, dirZ }
             if (probability > 0 && this.random() < probability) {
               this.fallTime = 0
+              this.slideVelocityX = velocityX
+              this.slideVelocityZ = velocityZ
               return
             }
           }

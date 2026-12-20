@@ -1,4 +1,4 @@
-import * as T from '../three.module.min.js'
+import * as T from './three.module.min.js'
 
 // View-space hemisphere obscurance, using the same depth buffer as the beauty pass.
 export function ssao(renderer) {

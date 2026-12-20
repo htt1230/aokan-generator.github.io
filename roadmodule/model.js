@@ -1,6 +1,7 @@
-﻿import * as T from '../three.module.min.js'
-import { point, clamp, mix } from '../surface.js'
+﻿import * as T from './three.module.min.js'
+import { point, clamp, mix } from './surface.js'
 import { openings, drain } from './drain.js'
+import { addManholes } from './manhole.js'
 import { curbDetails, tuft, poleGrass } from './curb-detail.js'
 
 const xyz = ([x, z], y) => [x, y, z]
@@ -331,6 +332,8 @@ export function* buildSteps(data, mats, poleBases = []) {
     if (layer.positions.length) group.add(layer.mesh(name, mats[name]))
     yield '頂点・法線の生成'
   }
+  addManholes(layers.cover, group.getObjectByName('road'), data.covers)
+  if (layers.cover.positions.length) group.add(layers.cover.mesh('cover', mats.cover))
   poleGrass(layers.grass, group.getObjectByName('walk'), poleBases, k)
   if (layers.grass.positions.length) group.add(layers.grass.mesh('grass', mats.grass))
   yield '縁石と柱の根元の草'

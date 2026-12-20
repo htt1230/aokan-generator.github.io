@@ -1,4 +1,4 @@
-import * as T from '../three.module.min.js'
+import * as T from './three.module.min.js'
 import { Sky } from './assets/Sky.js'
 import './assets/suncalc.js'
 import { setPavement } from './materials.js'

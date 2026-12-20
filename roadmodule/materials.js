@@ -1,5 +1,5 @@
-﻿import * as T from '../three.module.min.js'
-import { pavement } from '../surface.js'
+﻿import * as T from './three.module.min.js'
+import { pavement } from './surface.js'
 
 function pattern(size, paint) {
   const canvas = document.createElement('canvas')
@@ -42,7 +42,7 @@ function agedSurface() {
         ctx.lineTo(x, y)
       }
       ctx.lineWidth = 0.3 + r() * 0.85
-      ctx.strokeStyle = '#1a171377'
+      ctx.strokeStyle = '#1a171350'
       ctx.stroke()
     }
   })
@@ -83,35 +83,53 @@ function patchMask(data) {
       ctx.closePath()
       ctx.fill()
     }
-    for (const [x, z, radius] of data.covers) {
-      ctx.fillStyle = '#777777'
-      ctx.strokeStyle = '#333333'
-      ctx.lineWidth = 0.033
-      ctx.beginPath()
-      ctx.arc(x, z, radius, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.stroke()
-      ctx.beginPath()
-      ctx.arc(x, z, radius * 0.8, 0, Math.PI * 2)
-      ctx.stroke()
-      for (let n = 0; n < 8; n++) {
-        ctx.beginPath()
-        ctx.arc(
-          x + Math.cos(n * 0.785) * radius * 0.55,
-          z + Math.sin(n * 0.785) * radius * 0.55,
-          0.02,
-          0,
-          Math.PI * 2,
-        )
-        ctx.stroke()
-      }
-    }
   })
   mask.colorSpace = T.NoColorSpace
   return mask
 }
 
-async function asphalt(id, meters, brightness, loader) {
+// Each triangular grid vertex owns one stable offset shared by every PBR channel.
+// Take derivatives before shifting UVs to avoid mip seams across triangles.
+const randomPaving = `
+vec2 pavingOffset(vec2 cell) {
+  vec3 p = fract(cell.xyx * vec3(.1031,.1030,.0973));
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.xx + p.yz) * p.zy);
+}
+vec4 pavingTile(sampler2D tex, vec2 uv, vec2 cell, vec2 dx, vec2 dy, bool normalTex) {
+  vec2 offset = pavingOffset(cell);
+  float a = offset.y * 6.2831853;
+  mat2 rot = mat2(cos(a), sin(a), -sin(a), cos(a));
+  vec4 t = textureGrad(tex, rot * uv + offset, rot * dx, rot * dy);
+  if (normalTex) t.xy = transpose(rot) * (t.xy - .5) + .5;
+  return t;
+}
+vec4 pavingSample(sampler2D tex, vec2 uv, bool normalTex) {
+  vec2 grid = mat2(1.,0.,-.57735,1.1547) * uv * 1.72;
+  vec2 cell = floor(grid);
+  vec2 f = fract(grid);
+  float k = step(1., f.x + f.y);
+  vec3 w = vec3(abs(1.-f.x-f.y), abs(f.x-k), abs(f.y-k));
+  w *= w;
+  w /= dot(w, vec3(1.));
+  vec2 dx = dFdx(uv), dy = dFdy(uv);
+  return w.x * pavingTile(tex, uv, cell+k, dx, dy, normalTex)
+       + w.y * pavingTile(tex, uv, cell+vec2(1.-k,k), dx, dy, normalTex)
+       + w.z * pavingTile(tex, uv, cell+vec2(k,1.-k), dx, dy, normalTex);
+}`
+
+function varyPaving(shader) {
+  shader.fragmentShader = randomPaving + shader.fragmentShader
+  for (const chunk of ['map_fragment', 'normal_fragment_maps', 'roughnessmap_fragment']) {
+    const source = T.ShaderChunk[chunk].replace(
+      /texture2D\(\s*(map|normalMap|roughnessMap),\s*(\w+)\s*\)/g,
+      (_, tex, uv) => `pavingSample(${tex}, ${uv}, ${tex === 'normalMap'})`,
+    )
+    shader.fragmentShader = shader.fragmentShader.replace('#include <' + chunk + '>', source)
+  }
+}
+
+async function asphalt(id, { meters, brightness, relief }, loader) {
   const [map, normalMap, roughnessMap] = await Promise.all(
     ['diff', 'nor_gl', 'rough'].map(async (channel) => {
       const filename = 'asphalt_' + id + '_' + channel + '_2k.jpg'
@@ -131,22 +149,25 @@ async function asphalt(id, meters, brightness, loader) {
     vertexColors: true,
     side: T.DoubleSide,
   })
-  mat.userData = { meters, normalMap, brightness }
+  mat.userData = { meters, normalMap, brightness, relief }
   return mat
 }
 
 export function setPavement(mats, display, wet) {
   for (const mat of [mats.road, mats.walk, mats.line]) {
     const surface = mat === mats.line ? mats.road : mat
-    const { meters, normalMap, brightness } = surface.userData
+    const { meters, normalMap, brightness, relief } = surface.userData
     const enabled = display.normals ? normalMap : null
     if (mat.normalMap !== enabled) {
       mat.normalMap = enabled
       mat.needsUpdate = true
     }
     const paint = mat === mats.line
-    mat.normalScale.setScalar(display.normal * (paint ? 0.4 : 1) * (1 - wet * 0.22))
-    mat.roughness = (paint ? 0.85 : display.roughness) * (1 - wet * (mat === mats.walk ? 0.46 : 0.61))
+    mat.normalScale.setScalar(display.normal * relief * (paint ? 0.4 : 1) * (1 - wet * 0.22))
+    mat.roughness = paint
+      ? 0.85
+      : T.MathUtils.lerp(display.roughness, display.wetRoughness, wet)
+    mat.envMapIntensity = paint ? 0.3 : display.reflection * T.MathUtils.lerp(1, display.wetReflection, wet)
     if (paint) continue
     for (const tex of [mat.map, normalMap, mat.roughnessMap])
       tex.repeat.setScalar(4 / (meters * display.scale))
@@ -156,7 +177,10 @@ export function setPavement(mats, display, wet) {
 
 export async function materials(data, manager, beforeProcedural = () => {}) {
   const loader = new T.TextureLoader(manager)
-  const [road, walk] = await Promise.all([asphalt('01', 2.08, 1.32, loader), asphalt('02', 3, 1.58, loader)])
+  const [road, walk] = await Promise.all([
+    asphalt('01', { meters: 2.08, brightness: 1.4, relief: 0.55 }, loader),
+    asphalt('02', { meters: 3, brightness: 1.49, relief: 0.44 }, loader),
+  ])
   await beforeProcedural()
   const concrete = pavement(155, 941)
   for (const map of [concrete.map, concrete.normalMap, concrete.roughnessMap, concrete.aoMap])
@@ -164,6 +188,7 @@ export async function materials(data, manager, beforeProcedural = () => {}) {
   const age = agedSurface(),
     patches = patchMask(data)
   for (const mat of [road, walk]) {
+    const tint = mat === road ? 'vec3(1.02,.995,.99)' : 'vec3(1.03,.99,.94)'
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.ageMap = { value: age }
       shader.fragmentShader =
@@ -172,10 +197,10 @@ export async function materials(data, manager, beforeProcedural = () => {}) {
           '#include <map_fragment>',
           `#include <map_fragment>
           float gray = dot(diffuseColor.rgb, vec3(.299,.587,.114));
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(gray), .74);
-          diffuseColor.rgb *= vec3(1.04,1.,.954);
-          diffuseColor.rgb *= texture2D(ageMap,vMapUv*0.27).rgb;`,
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(gray), .90) * ${tint};
+          diffuseColor.rgb *= mix(vec3(1.), pavingSample(ageMap,vMapUv*0.27,false).rgb, .52);`,
         )
+      varyPaving(shader)
     }
   }
   const ageWalk = walk.onBeforeCompile
@@ -193,11 +218,11 @@ export async function materials(data, manager, beforeProcedural = () => {}) {
         '#include <color_fragment>',
         `#include <color_fragment>
       vec2 patchDist = abs(pavementXZ - vec2(-6.1,-15.3)) - vec2(.53,.88);
-      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.145,.136,.119),.31);
+      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.138,.128,.117),.47);
       float border = max(patchDist.x,patchDist.y) + .08*(diffuseColor.r-.2);
       diffuseColor.rgb *= .74+.26*smoothstep(-.009,.009,border);
       float sand = (1.-smoothstep(.74,.9,vColor.r))*smoothstep(.05,.25,diffuseColor.r);
-      diffuseColor.rgb += sand*vec3(.055,.035,.015);`,
+      diffuseColor.rgb += sand*vec3(.026,.019,.012);`,
       )
   }
   concrete.normalScale.setScalar(0.24)
@@ -233,7 +258,7 @@ export async function materials(data, manager, beforeProcedural = () => {}) {
     const existing = mat.onBeforeCompile
     const code =
       mat === road
-        ? 'diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.098,.095,.091),.2)*mask;'
+        ? 'diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.125,.121,.12),.22)*mask;'
         : `
  if(mask<.79)discard;
  float loss=smoothstep(0.07,0.21,abs(worldXZ.y));
@@ -278,6 +303,10 @@ export async function materials(data, manager, beforeProcedural = () => {}) {
   iron.map.repeat.setScalar(9)
   iron.normalMap = concrete.normalMap
   iron.normalScale.setScalar(0.32)
+  const cover = iron.clone()
+  cover.color.set(0x928778)
+  cover.metalness = 0.56
+  cover.roughness = 0.61
   const slab = standard(0x9a9b9b)
   slab.map = walk.map
   const joint = standard(0x494641)
@@ -290,6 +319,7 @@ export async function materials(data, manager, beforeProcedural = () => {}) {
     line,
     zinc,
     iron,
+    cover,
     slab,
     joint,
     grass,

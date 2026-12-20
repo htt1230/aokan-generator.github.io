@@ -1,483 +1,473 @@
 ﻿import * as T from './three.module.min.js'
-import { terrain, pavement } from './surface.js'
-import { town, signals, drains, texture } from './town.js'
+import { fixtures } from './fixtures.js'
+import { atmosphere } from './atmosphere.js'
+import { ssao } from './ssao.js'
+import { build, buildSteps } from './model.js'
+import { materials } from './materials.js'
+import { point } from './surface.js'
+import { panel, restoreSettings } from './panel.js'
+import { WalkingMotion } from './walking.js'
 
-const $ = (s) => document.querySelector(s)
-const initial = await (await fetch('./site.json')).json()
-const data = structuredClone(initial)
-const scene = new T.Scene(),
-  camera = new T.PerspectiveCamera(67, 1, 0.035, 620)
+const $ = (selector) => document.querySelector(selector)
+function showProgress(percent, message) {
+  if ($('#loading').classList.contains('loading-error')) return
+  const value = Math.round(percent)
+  $('#loading-progress').value = value
+  $('#loading-percent').textContent = value + '%'
+  $('#loading-stage').textContent = message
+}
+
+// Allow the browser to paint the new status before synchronous geometry or GPU work.
+async function loadingStage(percent, message) {
+  showProgress(percent, message)
+  await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
+}
+
+function textureProgress(start, end, title) {
+  const manager = new T.LoadingManager()
+  let failed = 0
+  manager.onError = () => { failed++ }
+  manager.onProgress = (_, loaded, total) => {
+    const complete = loaded - failed
+    showProgress(start + (end - start) * complete / total, title + ' ' + complete + ' / ' + total)
+  }
+  return manager
+}
+
+await loadingStage(5, '交差点データを読み込み中')
+const response = await fetch('./junction.json', { signal: AbortSignal.timeout(30000) })
+if (!response.ok) throw new Error('交差点データ HTTP ' + response.status)
+const data = await response.json()
+data.extension ??= { meters: 100 }
+data.display.headBob ??= true
+data.display.headBobAmount ??= 1
+const defaultSettings = restoreSettings(data)
+await loadingStage(9, 'WebGLを初期化中')
+const scene = new T.Scene()
 const renderer = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
 const canvas = renderer.domElement
-document.body.append(canvas)
-renderer.shadowMap.type = T.PCFSoftShadowMap
+const host = $('main')
+host.append(canvas)
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+renderer.shadowMap.type = T.PCFShadowMap
 renderer.shadowMap.autoUpdate = false
-renderer.toneMapping = T.ACESFilmicToneMapping
-renderer.toneMappingExposure = 1.04
-function resize() {
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5))
-  renderer.setSize(innerWidth, innerHeight)
-  camera.aspect = innerWidth / innerHeight
-  camera.updateProjectionMatrix()
-}
-window.addEventListener('resize', resize)
-resize()
-scene.fog = new T.FogExp2(0xdce6ea, 0.0049)
-scene.background = new T.Color(0xb1d8ff)
-const sky = new T.Mesh(
-  new T.SphereGeometry(440, 48, 32),
-  new T.ShaderMaterial({
-    side: T.BackSide,
-    depthWrite: false,
-    uniforms: { day: { value: 1 } },
-    vertexShader:
-      'varying vec3 dir; void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-    fragmentShader: `varying vec3 dir;
-    uniform float day;
-    float hash(vec2 p){return fract(sin(dot(p,vec2(12.989,78.233)))*43758.54);}
-    float noise(vec2 p){
-      vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
-      return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
-    }
-    void main(){
-      vec3 d=normalize(dir);
-      vec2 p=d.xz/max(.04,d.y)*3.;
-      float n=0.,amp=.52;
-      for(int i=0;i<6;i++){n+=noise(p)*amp;p=p*2.11+4.;amp*=.5;}
-      vec3 col=mix(vec3(.89,.92,.96),vec3(.14,.46,.86),smoothstep(.0,.67,d.y));
-      col=mix(col,vec3(.99),smoothstep(.50,.72,n)*smoothstep(.03,.24,d.y));
-      gl_FragColor=vec4(col*day,1.);
-    }`,
-  }),
-)
-scene.add(sky)
-const sun = new T.DirectionalLight(0xffefd6, 2),
-  hemi = new T.HemisphereLight(0xe4efff, 0xb2a797, 1.6)
+scene.background = new T.Color(0x383f48)
+const sun = new T.DirectionalLight(0xfff4df, 2.28)
 sun.castShadow = true
-Object.assign(sun.shadow.camera, { left: -73, right: 73, top: 73, bottom: -73, near: 1, far: 300 })
-sun.shadow.normalBias = 0.035
-sun.shadow.bias = -0.00015
-scene.add(sun, sun.target, hemi)
-const lot = new T.Mesh(new T.PlaneGeometry(600, 600), new T.MeshStandardMaterial({ color: 0x767570 }))
-lot.rotation.x = -Math.PI / 2 - data.grade.long
-lot.position.y = -0.015
-lot.receiveShadow = true
-scene.add(lot)
-const { blocks, lamps } = town(scene, data)
-const helpers = new T.Group()
-blocks.forEach((b) => helpers.add(new T.Box3Helper(b, 0x00ffff)))
-scene.add(helpers)
-if (data.models.length) {
-  const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js')
-  for (const model of data.models) {
-    const asset = (await new GLTFLoader().loadAsync(model.url)).scene
-    asset.position.fromArray(model.position)
-    asset.rotation.y = model.yaw || 0
-    scene.add(asset)
-    blocks.push(new T.Box3().setFromObject(asset))
-  }
-}
-const road = pavement(94, 984),
-  walk = pavement(116, 238)
-// A second, 38 m texture layer breaks up the repetition of the 4 m stone map.
-const wear = texture(2048, 2048, (c) => {
-  c.fillStyle = 'white'
-  c.fillRect(0, 0, 2048, 2048)
-  let seed = 119
-  const rand = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296
-  for (let i = 0; i < 2400; i++) {
-    const x = rand() * 2048,
-      y = rand() * 2048,
-      r = rand() * 96 + 10
-    const g = c.createRadialGradient(x, y, 0, x, y, r)
-    g.addColorStop(0, '#33281e09')
-    g.addColorStop(1, '#33281e00')
-    c.fillStyle = g
-    c.fillRect(x - r, y - r, r * 2, r * 2)
-  }
-  function crack(x, y, angle, n) {
-    c.strokeStyle = '#24211f88'
-    c.lineWidth = 0.4 + rand() * 1.1
-    c.beginPath()
-    c.moveTo(x, y)
-    for (let j = 0; j < n; j++) {
-      angle += (rand() - 0.5) * 0.88
-      x += 5 * Math.cos(angle)
-      y += 5 * Math.sin(angle)
-      c.lineTo(x, y)
-    }
-    c.stroke()
-    if (n > 14) crack(x, y, angle + 1.2, n / 3)
-  }
-  for (let j = 0; j < 85; j++) crack(rand() * 2048, rand() * 2048, rand() * 6, 10 + rand() * 55)
-})
-road.onBeforeCompile = (shader) => {
-  shader.uniforms.wear = { value: wear }
-  shader.fragmentShader =
-    'uniform sampler2D wear;\n' +
-    shader.fragmentShader.replace(
-      '#include <map_fragment>',
-      '#include <map_fragment>\n diffuseColor.rgb *= texture2D(wear,vMapUv*0.10526).rgb;',
+Object.assign(sun.shadow.camera, { left: -26, right: 26, bottom: -26, top: 26, near: 1, far: 135 })
+sun.shadow.mapSize.set(2048, 2048)
+sun.shadow.normalBias = 0.012
+sun.shadow.bias = -0.00005
+scene.add(sun)
+renderer.toneMapping = T.ACESFilmicToneMapping
+renderer.toneMappingExposure = 1.05
+
+const plane = new T.Mesh(new T.PlaneGeometry(3000, 3000), new T.MeshStandardMaterial({ color: 0x777e80 }))
+plane.rotation.x = -Math.PI / 2
+plane.position.y = -0.44
+const grid = { value: +data.display.grid }
+plane.material.onBeforeCompile = (s) => {
+  s.uniforms.grid = grid
+  s.fragmentShader =
+    'uniform float grid;\n' +
+    s.fragmentShader.replace(
+      '#include <color_fragment>',
+      `
+ vec2 coords=(vMapUv-.5)*3000.;
+ // Let the rainwater pits continue below the display plane.
+ vec2 footprint=abs(coords);
+ if((footprint.x<6. && footprint.y<20.8) || (footprint.y<6. && footprint.x<19.5)) discard;
+ vec2 deriv=fwidth(coords);
+ vec2 fine=abs(fract(coords+.5)-.5)/max(deriv,vec2(.001));
+ vec2 thick=abs(fract(coords/5.+.5)-.5)*5./max(deriv,vec2(.001));
+ float minor=1.-min(min(fine.x,fine.y),1.);
+ float major=1.-min(min(thick.x,thick.y),1.);
+ float radius=length(coords);
+ diffuseColor.rgb*=.74+.31*exp(-radius/44.);
+ diffuseColor.rgb+=vec3(.019,.024,.028)*(minor+1.1*major)*grid*(1.-smoothstep(24.,106.,radius));
+ `,
     )
 }
-const surface = (map, color) =>
-  new T.MeshStandardMaterial({ map, color, vertexColors: true, side: T.DoubleSide })
-const paintMap = texture(1024, 1024, (c) => {
-  c.fillStyle = '#f7f6eb'
-  c.fillRect(0, 0, 1024, 1024)
-  for (let j = 0; j < 28000; j++) {
-    c.fillStyle = j % 3 ? '#acaea7' : '#696967'
-    c.fillRect(Math.random() * 1024, Math.random() * 1024, Math.random() * 4, Math.random() * 4)
-  }
-  for (let j = 0; j < 58; j++) {
-    const x = Math.random() * 1024,
-      y = Math.random() * 1024
-    for (let a = 0; a < 80; a++) c.fillRect(x + Math.random() * 21, y + Math.random() * 53, 4, 5)
-  }
-})
-const tile = texture(128, 128, (c) => {
-  c.fillStyle = '#ae7c37'
-  c.fillRect(0, 0, 128, 128)
-  c.fillStyle = '#ecc064'
-  c.fillRect(2, 2, 124, 124)
-  c.shadowColor = '#805223'
-  c.shadowBlur = 3
-  c.shadowOffsetY = 2
-  for (let x = 13; x < 128; x += 25)
-    for (let y = 13; y < 128; y += 25) {
-      c.beginPath()
-      c.arc(x, y, 7, 0, Math.PI * 2)
-      c.fill()
+// A neutral map supplies plane UV coordinates for the derivative-based grid.
+plane.material.map = new T.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
+plane.material.map.needsUpdate = true
+plane.receiveShadow = true
+scene.add(plane)
+await loadingStage(12, '舗装テクスチャを読み込み中 0 / 6')
+const mats = await materials(
+  data,
+  textureProgress(12, 33, '舗装テクスチャ'),
+  () => loadingStage(35, '舗装・縁石の材質を生成中'),
+)
+await loadingStage(42, '看板テクスチャを読み込み中 0 / 5')
+const { updateStreetLights, signals, poleBases, signFace, guidePosition } = await fixtures(
+  scene, data, mats.concrete,
+  textureProgress(42, 53, '看板テクスチャ'),
+  () => loadingStage(55, '信号機・電柱・電線を生成中'),
+)
+
+await loadingStage(62, '道路メッシュを生成中')
+const meshSteps = buildSteps(data, mats, poleBases)
+const meshTotal = data.arms.length + 1 + Object.keys(mats).length
+let meshCompleted = 0
+let step = meshSteps.next()
+while (!step.done) {
+  meshCompleted++
+  await loadingStage(62 + 22 * meshCompleted / meshTotal,
+    '道路メッシュ ' + meshCompleted + ' / ' + meshTotal + '　' + step.value)
+  step = meshSteps.next()
+}
+let model = step.value
+scene.add(model)
+
+await loadingStage(85, '空・影・接触陰影を初期化中')
+const sky = atmosphere(renderer, scene, data, mats, sun, plane, signFace, updateStreetLights)
+const renderAO = ssao(renderer)
+let dirty = true,
+  regenerate = false,
+  settingsDirty = true
+function apply() {
+  const display = data.display
+  signFace.userData.retro.value = data.sign.retro / 100
+  signFace.roughness = data.sign.surfaceRoughness
+  signFace.specularIntensity = data.sign.gloss
+  if (regenerate) {
+    const updated = build(data, mats, poleBases)
+    if (model) {
+      scene.remove(model)
+      model.children.forEach((o) => o.geometry.dispose())
     }
-})
-tile.repeat.setScalar(4 / 0.3)
-const mats = {
-  road,
-  walk,
-  paint: surface(paintMap, 0xffffff),
-  repair: surface(road.map, 0xe1e0db),
-  tactile: surface(tile, 0xffffff),
-  curb: surface(walk.map, 0xffffff),
-}
-mats.curb.color.set(data.curb.color).multiplyScalar(3.6)
-// Index the actual rendered triangles once per rebuild. A vertical ray only
-// needs the triangles sharing its 2 m cell, including both sides of a curb.
-const cells = new Map()
-const cell = (x, z) => Math.floor(x / 2) * 1024 + Math.floor(z / 2)
-function indexGround(mesh) {
-  const attr = mesh.geometry.attributes.position
-  for (let i = 0; i < attr.count; i += 3) {
-    const x0 = Math.min(attr.getX(i), attr.getX(i + 1), attr.getX(i + 2))
-    const x1 = Math.max(attr.getX(i), attr.getX(i + 1), attr.getX(i + 2))
-    const z0 = Math.min(attr.getZ(i), attr.getZ(i + 1), attr.getZ(i + 2))
-    const z1 = Math.max(attr.getZ(i), attr.getZ(i + 1), attr.getZ(i + 2))
-    for (let x = Math.floor(x0 / 2); x <= Math.floor(x1 / 2); x++)
-      for (let z = Math.floor(z0 / 2); z <= Math.floor(z1 / 2); z++) {
-        const key = x * 1024 + z
-        if (!cells.has(key)) cells.set(key, [])
-        cells.get(key).push(attr, i)
-      }
+    model = updated
+    scene.add(model)
+    regenerate = false
   }
-}
-const ground = new T.Group(),
-  grates = new T.Group()
-scene.add(ground, grates)
-function rebuild() {
-  for (const obj of ground.children) obj.geometry.dispose()
-  ground.clear()
-  ground.add(...terrain(data, mats))
-  cells.clear()
-  ground.children.slice(0, 3).forEach(indexGround)
-}
-function drainage() {
-  const disposed = new Set()
-  grates.traverse((obj) => {
-    if (!obj.isInstancedMesh) return
-    obj.dispose()
-    if (!disposed.has(obj.material)) obj.material.dispose()
-    disposed.add(obj.material)
-  })
-  grates.clear()
-  drains(grates, data)
-}
-function lighting() {
-  const s = data.settings
-  const a = ((s.hour - 6) * Math.PI) / 12,
-    day = Math.max(0.16, Math.sin(a))
-  sky.material.uniforms.day.value = 0.45 + 0.55 * day
-  sun.position.set(120 * Math.cos(a), 105 * day, 61)
-  sun.intensity = s.sun * day
-  hemi.intensity = 1.68 * day + 0.35
-  renderer.shadowMap.enabled = !!s.shadow
-  if (s.shadow && sun.shadow.mapSize.x !== s.shadow) {
-    sun.shadow.map?.dispose()
-    sun.shadow.map = null
-    sun.shadow.mapSize.setScalar(s.shadow)
-  }
+  for (const mat of Object.values(mats)) mat.wireframe = display.wire
+  renderer.shadowMap.enabled = display.shadow
   renderer.shadowMap.needsUpdate = true
-  for (const mat of [road, walk]) {
-    mat.normalScale.setScalar(s.normal)
-    mat.roughness = s.rough
-  }
-  helpers.visible = s.collision
-  scene.traverse((obj) => {
-    if (obj.isMesh && obj !== sky) obj.material.wireframe = s.wire
-  })
+  grid.value = +display.grid
 }
-function update(group) {
-  if (!group || group === 'curb') rebuild()
-  if (!group || group === 'drain') drainage()
-  lighting()
-}
-update()
-const views = [
-  ['北西の歩道', -14.6, 1.79, -12.85, 10, 3.45, -8.7],
-  ['交差点俯瞰', 0, 73, 0, 0, 0, -0.01],
-  ['全域俯瞰', 0, 248, 0, 0, 0, -0.01],
-  ['北東の歩道', 14, 1.8, -15, -12, 2, 13],
-  ['南東の歩道', 14, 1.8, 15, -12, 2, -14],
-  ['南西の歩道', -12, 1.8, 15, 12, 2, -13],
-  ['横断歩道', -18.5, 1.7, -9, -18, 1, 12],
-  ['乗り入れ部', -8.4, 0.47, -26, -9.65, 0.1, -29.6],
-  ['歩道の傾斜', -12, 0.84, -26.5, -9.6, 0.05, -29],
-  ['格子蓋', -8.82, 0.74, -16.48, -9.48, 0, -17],
-  ['舗装面', -3, 0.43, -10, -2.9, 0, -10.52],
-  ['信号と標示', -4, 1.7, -5, -5, 3, -20],
-]
-views.forEach(([name], i) => $('#view').add(new Option(name, i)))
-camera.rotation.order = 'YXZ'
-let velocity = 0,
+let drainIndex = 0
+panel(data, defaultSettings, (group, key) => {
+  regenerate ||= ['curb', 'drains', 'extension', 'all'].includes(group)
+  if (group === 'all' || (group === 'clock' && key !== 'rate')) sky.setTime()
+  settingsDirty = dirty = true
+  if (group === 'all') drainIndex = 0
+  if (group === 'drains' && typeof key === 'number') drainIndex = key
+  if (selected === 4 && (group === 'drains' || group === 'all')) select(4)
+  if (selected === 7 && (group === 'extension' || group === 'all')) select(7)
+})
+const perspective = new T.PerspectiveCamera(43, 1, 0.012, 1200)
+const ortho = new T.OrthographicCamera(-1, 1, 1, -1, 0.01, 1200)
+let camera = perspective,
   walking = false
-function view() {
-  const [, x, y, z, tx, ty, tz] = views[+$('#view').value]
-  scene.fog.density = y > 50 ? 0.00065 : 0.0049
-  camera.position.set(x, y, z)
-  camera.lookAt(tx, ty, tz)
-  velocity = 0
+const target = new T.Vector3(),
+  ray = new T.Raycaster(),
+  mouse = new T.Vector2()
+const views = [
+  [0, 0.04, 0, 36, 32, 54],
+  [0, 0, 0, 0, 90, 50],
+  [4.28, 0.02, 21.1, 0, 0, 1.55],
+  [-4.8, 0.1, -13.7, 136, 13, 3.7],
+  [-15.45, 0, -4.33, 32, 26, 1.55],
+  [-2.41, 6.18, -12.454, 19, -9, 2.55],
+  [-5.36, 3.33, -12.7, -25, -6, 2.35],
+  [0, 0.04, 0, 36, 53, 54],
+  [...guidePosition.toArray(), 123, -31, 5.6],
+  [-4.99, 6, 14.55, 141, -21, 2.15],
+]
+let yaw, pitch, radius, aspect, selected
+const buttons = [...document.querySelectorAll('nav button')]
+const radians = Math.PI / 180
+function resize() {
+  const w = host.clientWidth,
+    h = host.clientHeight
+  aspect = w / h
+  renderer.setSize(w, h)
+  perspective.aspect = aspect
+  perspective.updateProjectionMatrix()
+  if (!walking && selected >= 0) select(selected)
+  else if (!walking && selected === -1) orbit()
+  dirty = true
 }
-view()
-$('#view').onchange = view
-const keys = new Set(),
-  ray = new T.Ray()
-const triangle = new T.Triangle(),
-  hit = new T.Vector3()
-function height(x, z) {
-  ray.origin.set(x, 4, z)
-  ray.direction.set(0, -1, 0)
-  const faces = cells.get(cell(x, z)) || []
-  let y = z * data.grade.long - 0.015
-  for (let n = 0; n < faces.length; n += 2) {
-    const attr = faces[n],
-      i = faces[n + 1]
-    triangle.setFromAttributeAndIndices(attr, i, i + 1, i + 2)
-    if (ray.intersectTriangle(triangle.a, triangle.b, triangle.c, false, hit)) y = Math.max(y, hit.y)
+function orbit() {
+  const c = Math.cos(pitch)
+  camera.clearViewOffset()
+  const size = radius / 2
+  camera.position
+    .set(Math.sin(yaw) * c, Math.sin(pitch), Math.cos(yaw) * c)
+    .multiplyScalar(camera === ortho ? 70 : radius)
+    .add(target)
+  camera.up.set(0, 1, 0)
+  if (pitch >= Math.PI / 2 - 0.00001) camera.up.set(-Math.sin(yaw), 0, -Math.cos(yaw))
+  camera.lookAt(target)
+  const shift =
+    camera === ortho ? (pitch > 1.55 ? 0.055 : 0) : 0.036 * Math.min(1, radius / 48) * Math.sin(pitch * 2)
+  const w = host.clientWidth,
+    h = host.clientHeight
+  if (camera === ortho) {
+    Object.assign(ortho, { left: -size * aspect, right: size * aspect, top: size, bottom: -size })
+    camera.updateProjectionMatrix()
   }
-  return y
+  camera.setViewOffset(w, h, 0, h * shift, w, h)
+  dirty = true
 }
-function step(dt) {
-  const s = data.settings,
-    p = camera.position
-  const input = new T.Vector3(+keys.has('KeyD') - keys.has('KeyA'), 0, +keys.has('KeyS') - keys.has('KeyW'))
-  input.normalize().applyAxisAngle(T.Object3D.DEFAULT_UP, camera.rotation.y)
-  input.multiplyScalar(dt * s.speed * (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 2.4 : 1))
-  for (const axis of ['x', 'z']) {
-    const old = p[axis]
-    p[axis] = T.MathUtils.clamp(old + input[axis], -149, 149)
-    if (
-      blocks.some(
-        (b) => p.x > b.min.x - 0.24 && p.x < b.max.x + 0.24 && p.z > b.min.z - 0.24 && p.z < b.max.z + 0.24,
-      )
-    )
-      p[axis] = old
-  }
-  const floor = height(p.x, p.z) + s.eye
-  velocity -= 9.81 * dt
-  p.y += velocity * dt
-  if (p.y <= floor) {
-    p.y = floor
-    velocity = 0
-  }
+function mark(n) {
+  selected = n
+  buttons.forEach((b, i) => b.setAttribute('aria-pressed', i === n))
 }
+function select(n) {
+  const [x, y, z, az, el, dist] = views[n]
+  target.set(x, y, z)
+  yaw = az * radians
+  pitch = el * radians
+  radius = (n === 7 ? Math.max(dist, (Math.max(...data.arms.map(a => a.end)) + data.extension.meters) * 2.7) : dist) / Math.min(1, aspect)
+  if (n === 4) {
+    const drains = data.drains
+    const [i, s, d] = drains.points[drainIndex]
+    const u = data.arms[i].edges[s > 0 ? 1 : 0] - s * (drains.offset + drains.width / 2)
+    const [px, pz] = point(i, u, d)
+    target.set(px, 0.01, pz)
+    yaw = (-i * 90 - s * 90 + 32) * radians
+    radius = Math.max(radius, drains.length * 2.45)
+  }
+  camera = n === 1 || n === 2 ? ortho : perspective
+  camera.fov = 43
+  mark(n)
+  orbit()
+}
+function hit(x, y) {
+  const rect = canvas.getBoundingClientRect()
+  mouse.set(((x - rect.left) / rect.width) * 2 - 1, 1 - ((y - rect.top) / rect.height) * 2)
+  ray.setFromCamera(mouse, camera)
+  return ray.intersectObject(model)[0]?.point
+}
+function floor(x, z) {
+  ray.ray.origin.set(x, 2, z)
+  ray.ray.direction.set(0, -1, 0)
+  const result = ray.intersectObject(model)[0]
+  if (!result) return plane.position.y
+  // Shoes bridge the spaces between steel bars.
+  return Math.max(0, result.point.y)
+}
+let drag = null
+canvas.onpointerdown = (e) => {
+  if (walking || e.button > 1) return
+  e.preventDefault()
+  canvas.setPointerCapture(e.pointerId)
+  drag = { x: e.clientX, y: e.clientY }
+}
+canvas.onpointerup = canvas.onpointercancel = () => (drag = null)
+canvas.onpointermove = (e) => {
+  if (!drag || walking) return
+  const dx = e.clientX - drag.x,
+    dy = e.clientY - drag.y
+  drag = { x: e.clientX, y: e.clientY }
+  mark(-1)
+  if (e.shiftKey) {
+    const scale = (camera === ortho ? radius : radius * 2 * Math.tan((43 * radians) / 2)) / host.clientHeight
+    const right = new T.Vector3().setFromMatrixColumn(camera.matrixWorld, 0)
+    const up = new T.Vector3().setFromMatrixColumn(camera.matrixWorld, 1)
+    target.addScaledVector(right, -dx * scale).addScaledVector(up, dy * scale)
+  } else {
+    if (camera === ortho) {
+      camera = perspective
+      radius /= 2 * Math.tan((43 * radians) / 2)
+    }
+    yaw -= dx * 0.007
+    pitch = T.MathUtils.clamp(pitch + dy * 0.007, -0.15, Math.PI / 2)
+  }
+  orbit()
+}
+canvas.ondblclick = (e) => {
+  if (walking) return
+  const p = hit(e.clientX, e.clientY)
+  if (!p) return
+  target.copy(p)
+  radius = Math.min(radius, 5)
+  mark(-1)
+  orbit()
+}
+canvas.addEventListener('wheel', (e) => {
+  if (walking) return
+  e.preventDefault()
+  const p = hit(e.clientX, e.clientY)
+  const next = T.MathUtils.clamp(radius * Math.exp(Math.sign(e.deltaY) * 0.133), 0.12, Math.max(440, 350 / Math.min(1, aspect)))
+  if (p && next < radius) target.lerp(p, 1 - next / radius)
+  radius = next
+  mark(-1)
+  orbit()
+}, { passive: false })
+const walkFov = 70
+let walkZoomFov = walkFov
+document.addEventListener('wheel', (e) => {
+  if (!walking || !e.deltaY) return
+  e.preventDefault()
+  walkZoomFov = T.MathUtils.clamp(walkZoomFov + Math.sign(e.deltaY) * 4, 30, 85)
+}, { passive: false })
+const keys = new Set()
+const motion = new WalkingMotion()
+let jumpRequested = false, walkYaw = 0, walkPitch = 0
+let stepPhase = 0, stepWeight = 0
+let sprintWeight = 0
 function start() {
-  $('aside').hidden = true
-  $('#toggle').setAttribute('aria-expanded', 'false')
+  if (walking) return
+  if (!$('aside').hidden) $('#close').click()
   canvas.requestPointerLock()?.catch(() => {
-    $('#play').textContent = '再度クリックして歩く'
+    $('#walk').textContent = '再試行'
   })
 }
-$('#play').textContent = '歩行を開始'
-$('#play').onclick = start
-canvas.onclick = start
+$('#walk').onclick = start
+$('#orbit').onclick = () => (walking ? document.exitPointerLock() : select(0))
 document.addEventListener('pointerlockchange', () => {
   walking = document.pointerLockElement === canvas
+  $('#walk').setAttribute('aria-pressed', walking)
+  $('#orbit').setAttribute('aria-pressed', !walking)
   document.body.classList.toggle('walking', walking)
   keys.clear()
+  drag = null
   if (walking) {
-    if ([1, 2].includes(+$('#view').value)) {
-      $('#view').value = 0
-      view()
-    }
-    const p = camera.position
-    p.y = height(p.x, p.z) + data.settings.eye
-    velocity = 0
-  } else $('#play').textContent = '歩行を再開'
+    const spawn = selected >= 0 && (selected < 3 || selected === 7) ? new T.Vector3(-5.45, 0, -11.35) : target.clone()
+    camera = perspective
+    camera.clearViewOffset()
+    camera.up.set(0, 1, 0)
+    walkZoomFov = walkFov
+    camera.fov = walkZoomFov
+    stepPhase = stepWeight = sprintWeight = 0
+    camera.updateProjectionMatrix()
+    camera.position.set(spawn.x, floor(spawn.x, spawn.z) + 1.65, spawn.z)
+    camera.rotation.order = 'YXZ'
+    camera.lookAt(0, 0.3, 0)
+    walkYaw = camera.rotation.y
+    walkPitch = camera.rotation.x
+    motion.reset(spawn.x, spawn.z, floor)
+    jumpRequested = false
+  } else {
+    jumpRequested = false
+    const forward = camera.getWorldDirection(new T.Vector3())
+    target.copy(camera.position).addScaledVector(forward, 3)
+    yaw = Math.atan2(-forward.x, -forward.z)
+    pitch = Math.asin(-forward.y)
+    radius = 3
+    camera.fov = 43
+    camera.updateProjectionMatrix()
+    mark(-1)
+    orbit()
+  }
 })
 document.addEventListener('mousemove', (e) => {
   if (!walking) return
-  camera.rotation.y -= e.movementX * 0.002
-  camera.rotation.x = T.MathUtils.clamp(camera.rotation.x - e.movementY * 0.002, -1.52, 1.52)
+  if (motion.pose.fallen) return
+  walkYaw -= e.movementX * 0.0021
+  walkPitch = T.MathUtils.clamp(walkPitch - e.movementY * 0.0021, -1.55, 1.55)
 })
 window.onkeydown = (e) => {
-  if (walking) keys.add(e.code)
+  if (!walking) return
+  if (e.code === 'Space') {
+    e.preventDefault()
+    if (!e.repeat) jumpRequested = true
+  }
+  keys.add(e.code)
 }
 window.onkeyup = (e) => keys.delete(e.code)
-window.onblur = () => keys.clear()
-$('#toggle').onclick = $('#close').onclick = () => {
-  $('aside').hidden = !$('aside').hidden
-  $('#toggle').setAttribute('aria-expanded', String(!$('aside').hidden))
+window.onblur = () => { keys.clear(); jumpRequested = false }
+function walk(dt) {
+  const v = new T.Vector3(+keys.has('KeyD') - keys.has('KeyA'), 0, +keys.has('KeyS') - keys.has('KeyW'))
+  const sprinting = v.lengthSq() > 0 && (keys.has('ShiftLeft') || keys.has('ShiftRight'))
+  sprintWeight = T.MathUtils.lerp(sprintWeight, +sprinting, 1 - Math.exp(-dt * 5.5))
+  const speed = T.MathUtils.lerp(1.52 * 1.3, 3.85 * 1.5, sprintWeight)
+  v.normalize().applyAxisAngle(T.Object3D.DEFAULT_UP, walkYaw).multiplyScalar(speed)
+  const extension = data.extension.meters
+  const bounds = {
+    minX: -data.arms[3].end - extension - 4,
+    maxX: data.arms[1].end + extension + 4,
+    minZ: -data.arms[0].end - extension - 4,
+    maxZ: data.arms[2].end + extension + 4,
+  }
+  const previousX = motion.x, previousZ = motion.z
+  motion.update(dt, v.x, v.z, jumpRequested, floor, bounds)
+  jumpRequested = false
+  const pose = motion.pose
+  const fov = walkZoomFov + sprintWeight * 5
+  if (camera.fov !== fov) {
+    camera.fov = fov
+    camera.updateProjectionMatrix()
+  }
+  const distance = Math.hypot(pose.x - previousX, pose.z - previousZ)
+  const stepping = data.display.headBob && pose.grounded && !pose.fallen && distance > 0
+  if (stepping) stepPhase += distance * (2 * Math.PI / T.MathUtils.lerp(1.58, 2.85, sprintWeight))
+  stepWeight = pose.fallen || !data.display.headBob
+    ? 0
+    : T.MathUtils.lerp(stepWeight, +stepping, 1 - Math.exp(-dt * 14))
+  const bobAmount = data.display.headBobAmount
+  const rise = Math.cos(2 * stepPhase) * T.MathUtils.lerp(0.026, 0.046, sprintWeight) * stepWeight * bobAmount
+  const sway = Math.sin(stepPhase) * 0.023 * stepWeight * bobAmount
+  const roll = pose.roll + Math.sin(stepPhase) * 0.012 * stepWeight * bobAmount
+  camera.position.set(pose.x + Math.cos(walkYaw) * sway, pose.y + rise, pose.z - Math.sin(walkYaw) * sway)
+  camera.rotation.set(T.MathUtils.clamp(walkPitch + pose.pitch, -1.55, 1.55), walkYaw, roll, 'YXZ')
 }
-const fields = [
-  [
-    'settings',
-    '視点と光源',
-    [
-      ['speed', '歩行速度 m/s', 0.5, 4, 0.05],
-      ['eye', '目線 m', 0.6, 2.4, 0.01],
-      ['hour', '時刻', 6, 18, 0.25],
-      ['sun', '日射', 0, 5, 0.1],
-      ['shadow', '影解像度', [0, 512, 1024, 2048, 4096]],
-      ['normal', '凹凸', 0, 2, 0.05],
-      ['rough', '粗さ', 0.1, 1, 0.01],
-    ],
-  ],
-  [
-    'curb',
-    '歩車道境界',
-    [
-      ['height', '縁石高 m', 0.04, 0.25, 0.005],
-      ['walk', '歩道高 m', 0.04, 0.25, 0.005],
-    ],
-  ],
-  [
-    'drain',
-    '排水設備',
-    [
-      ['type', '種類', ['格子状', '並列スリット', '細目', '横断側溝', '集水桝', 'コンクリート蓋']],
-      ['interval', '設置間隔 m', 6, 60, 1],
-      ['width', '幅 m', 0.2, 0.8, 0.01],
-      ['length', '長さ m', 0.3, 1.3, 0.01],
-      ['gap', '格子間隔 m', 0.02, 0.09, 0.005],
-      ['angle', '回転 °', 0, 180, 1],
-    ],
-  ],
-  [
-    'signals',
-    '信号の仮周期（秒）',
-    [
-      ['green', '青', 5, 80, 1],
-      ['blink', '歩行者点滅', 2, 12, 1],
-      ['amber', '黄', 2, 6, 1],
-      ['arrow', '右折', 3, 20, 1],
-      ['clear', '全赤', 1, 6, 1],
-    ],
-  ],
-  [
-    'settings',
-    '描画',
-    [
-      ['fps', 'FPS 表示'],
-      ['collision', '建物の当たり判定'],
-      ['wire', 'ワイヤーフレーム'],
-    ],
-  ],
-]
-const controls = []
-for (const [group, title, items] of fields) {
-  const header = document.createElement('h3')
-  header.textContent = title
-  $('form').append(header)
-  for (const [key, name, min, max, step] of items) {
-    const select = Array.isArray(min),
-      check = min === undefined
-    const label = document.createElement('label'),
-      value = document.createElement('span')
-    const input = document.createElement(select ? 'select' : 'input')
-    if (select) min.forEach((v, i) => input.add(new Option(v, typeof v === 'number' ? v : i)))
-    else if (check) input.type = 'checkbox'
-    else Object.assign(input, { type: 'range', min, max, step })
-    label.append(name, value, input)
-    $('form').append(label)
-    const sync = () => {
-      const v = data[group][key]
-      if (check) input.checked = v
-      else input.value = v
-      if (!select && !check) value.textContent = v
-    }
-    controls.push({
-      group,
-      key,
-      sync,
-      valid: (v) =>
-        check
-          ? typeof v === 'boolean'
-          : Number.isFinite(v) &&
-            (select ? [...input.options].some((o) => +o.value === v) : v >= min && v <= max),
-    })
-    input.oninput = () => {
-      data[group][key] = check ? input.checked : +input.value
-      sync()
-      update(group)
-    }
-    sync()
+function axes() {
+  const ctx = $('#axis').getContext('2d')
+  ctx.clearRect(0, 0, 224, 224)
+  const q = camera.quaternion.clone().invert()
+  const axes = [
+    ['X', 0, '#ff8087'],
+    ['Y', 1, '#8bdc97'],
+    ['Z', 2, '#7cb4ff'],
+  ]
+  const ends = axes.flatMap(([label, index, color]) =>
+    [-1, 1].map((sign) => {
+      const p = new T.Vector3().setComponent(index, sign).applyQuaternion(q)
+      return { x: 112 + p.x * 78, y: 112 - p.y * 78, z: p.z, color, label: sign > 0 ? label : '' }
+    }),
+  )
+  for (const { x, y, color, label } of ends.sort((a, b) => a.z - b.z)) {
+    ctx.strokeStyle = ctx.fillStyle = color
+    ctx.globalAlpha = label ? 1 : 0.42
+    ctx.lineWidth = 4
+    ctx.beginPath()
+    ctx.moveTo(112, 112)
+    ctx.lineTo(x, y)
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.arc(x, y, label ? 18 : 9, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#15202b'
+    ctx.font = 'bold 23px sans-serif'
+    ctx.textAlign = 'center'
+    ctx.fillText(label, x, y + 8)
   }
 }
-function restore(values) {
-  if (!controls.every((c) => c.valid(values[c.group]?.[c.key])))
-    throw Error('設定の形式または値を確認してください。')
-  for (const { group, key, sync } of controls) {
-    data[group][key] = values[group][key]
-    sync()
-  }
-  update()
-  $('[role=alert]').textContent = ''
-}
-$('#reset').onclick = () => restore(initial)
-$('#save').onclick = () => {
-  const link = document.createElement('a'),
-    values = {}
-  for (const { group, key } of controls) (values[group] ??= {})[key] = data[group][key]
-  link.href = URL.createObjectURL(new Blob([JSON.stringify(values, null, 2)], { type: 'application/json' }))
-  link.download = 'motomachi.json'
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(link.href), 1500)
-}
-const file = $('input[type=file]')
-$('#load').onclick = () => file.click()
-file.onchange = async () => {
-  try {
-    restore(JSON.parse(await file.files[0].text()))
-  } catch {
-    $('[role=alert]').textContent = 'JSON の形式または設定値を確認してください。'
-  }
-  file.value = ''
-}
-let previous = 0,
-  frames = 0,
-  stamp = 0
-renderer.setAnimationLoop((time) => {
-  const dt = Math.min(0.08, (time - previous) / 1000)
+window.addEventListener('resize', resize)
+buttons.forEach((b, i) => (b.onclick = () => select(i)))
+resize()
+select(0)
+let previous = 0
+function renderFrame(time) {
+  const elapsed = previous ? (time - previous) / 1000 : 0
+  const dt = Math.min(0.066, elapsed)
   previous = time
-  if (walking) {
-    scene.fog.density = 0.0049
-    step(dt)
+  const relight = sky.update(elapsed, settingsDirty)
+  const switched = signals(time / 1000)
+  if (!dirty && !walking && !relight && !switched) return
+  if (settingsDirty) {
+    apply()
+    settingsDirty = false
   }
-  sky.position.copy(camera.position)
-  signals(lamps, data.signals, time / 1000)
-  renderer.render(scene, camera)
-  frames++
-  if (time - stamp > 600) {
-    $('output').textContent = data.settings.fps ? Math.round((1000 * frames) / (time - stamp)) + ' FPS' : ''
-    frames = 0
-    stamp = time
-  }
-})
+  if (walking) walk(dt)
+  // Keep the observer's zoom distance from obscuring the entire cut in fog.
+  scene.fog.density = sky.fogDensity * (walking ? 1 : Math.min(1, 23 / radius))
+  if (data.display.ao && renderAO) renderAO(scene, camera)
+  else renderer.render(scene, camera)
+  if (!walking) axes()
+  dirty = false
+}
+
+await loadingStage(90, '環境光・空の反射を計算中')
+sky.update(0, true)
+apply()
+settingsDirty = false
+await loadingStage(96, '最初の描画・シェーダーを準備中')
+renderFrame(performance.now())
+await loadingStage(100, '読み込み完了')
+$('#loading').hidden = true
+renderer.setAnimationLoop(renderFrame)

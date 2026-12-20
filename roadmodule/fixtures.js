@@ -1,5 +1,5 @@
 import { kyosan } from './kyosan.js'
-import * as T from '../three.module.min.js'
+import * as T from './three.module.min.js'
 
 // Corner and approach directions checked against the June 2024 panorama.
 // Pole offsets and arm lengths remain estimates from the crossing outlines.
@@ -90,6 +90,41 @@ export async function fixtures(scene, data, concrete, manager, beforeGeometry = 
   scene.add(buttons)
   const lenses = []
   const head = kyosan({ metal, canvasMap, box, rod, add, steel, band, black, lenses })
+  const clampArc = new T.TorusGeometry(0.058, 0.006, 8, 24, Math.PI)
+  clampArc.rotateZ(-Math.PI / 2)
+
+  function signalSupport(mast, span, texture) {
+    const tie = 2.34
+    rod(mast, steel, [0, 6.31, 0], [span, 6.31, 0], 0.042)
+    for (const y of [5.45, 6.31]) rod(mast, band, [0, y - 0.06, 0], [0, y + 0.06, 0], 0.15)
+    box(mast, band, 0.178, 5.45, 0, 0.13, 0.066, 0.085)
+
+    // Bend out of the lower clamp and level off before the lamp bracket.
+    const path = new T.CurvePath()
+    const start = vec([0.214, 5.45, 0])
+    const elbow = vec([0.46, 5.71, 0])
+    const end = vec([tie - 0.17, 6.025, 0])
+    path.add(new T.CubicBezierCurve3(start, vec([0.214, 5.64, 0]), vec([0.31, 5.682, 0]), elbow))
+    path.add(new T.LineCurve3(elbow, end))
+    path.add(new T.QuadraticBezierCurve3(end, vec([tie - 0.09, 6.04, 0]), vec([tie, 6.04, 0])))
+    path.add(new T.LineCurve3(vec([tie, 6.04, 0]), vec([span, 6.04, 0])))
+    add(mast, new T.TubeGeometry(path, 80, 0.025, 12, false), steel, 0, 0, 0)
+    box(mast, band, tie, 6.168, 0, 0.055, 0.374, 0.068)
+    for (const y of [6.04, 6.31]) rod(mast, steel, [tie, y, -0.05], [tie, y, 0.05], 0.013)
+
+    const sign = metal(0xffffff, 0.6, 0.05)
+    sign.map = texture
+    // BoxGeometry orders the two sign faces last (+Z and -Z), with outward-facing UVs.
+    box(mast, [steel, steel, steel, steel, sign, sign], 1.68, 6.29, 0.062, 1.2, 0.3, 0.008)
+    for (const x of [1.22, 2.14]) {
+      // U-bolts wrap the back of the upper pipe and meet the plate at both ends.
+      add(mast, clampArc, steel, x, 6.31, 0).rotation.y = Math.PI / 2
+      for (const y of [6.252, 6.368]) {
+        rod(mast, steel, [x, y, 0], [x, y, 0.058], 0.006)
+        rod(mast, band, [x, y, 0.046], [x, y, 0.058], 0.012)
+      }
+    }
+  }
   stations.forEach(([x, z], i) => {
     const mast = post(x, z, 7.95, 0.175, 0.112, pole)
     mast.rotation.y = (-i * Math.PI) / 2
@@ -103,18 +138,8 @@ export async function fixtures(scene, data, concrete, manager, beforeGeometry = 
     rod(button, ceramic, [0, 1.13, 0.275], [0, 1.13, 0.3], 0.049)
     box(button, yellow, 0, 1.23, 0.28, 0.075, 0.02, 0.006)
     const span = i % 2 ? 2.72 : 2.95
-    rod(mast, steel, [0, 6.31, 0], [span, 6.31, 0], 0.052)
-    rod(mast, steel, [0, 5.45, 0], [span, 6.04, 0], 0.04)
-    rod(mast, steel, [0.32, 6.3, 0], [0.96, 5.64, 0], 0.029)
-    for (const y of [5.45, 6.31]) rod(mast, band, [0, y - 0.06, 0], [0, y + 0.06, 0], 0.15)
+    signalSupport(mast, span, textures[i])
     head(mast, span, 6.18, 0.246, 0, i % 2)
-    const sign = metal(0xffffff, 0.6, 0.05)
-    sign.map = textures[i]
-    box(mast, steel, 1.68, 6.29, 0.08, 1.2, 0.3, 0.006)
-    add(mast, new T.PlaneGeometry(1.2, 0.3), sign, 1.68, 6.29, 0.084)
-    for (const u of [1.22, 2.14]) {
-      box(mast, band, u, 6.29, 0.036, 0.038, 0.29, 0.08)
-    }
     // Two photographed installations: either side of the mast, or both
     // heads on a common side with independent upper and lower supports.
     const pedestrianHeight = 3.33
@@ -327,8 +352,7 @@ export async function fixtures(scene, data, concrete, manager, beforeGeometry = 
     ior: 1.5,
   })
   installReflectiveSheet(signFace)
-  box(guide, steel, 0, 0, -0.018, 2.8, 2.4, 0.035)
-  add(guide, new T.PlaneGeometry(2.8, 2.4), signFace, 0, 0, 0)
+  box(guide, [steel, steel, steel, steel, signFace, steel], 0, 0, -0.0175, 2.8, 2.4, 0.035)
   for (const y of [-0.93, -0.31, 0.31, 0.93]) {
     box(guide, steel, 0, y, -0.064, 2.72, 0.065, 0.06)
     for (const x of [-0.89, 0.89]) box(guide, band, x, y, -0.16, 0.15, 0.085, 0.15)
@@ -345,7 +369,8 @@ export async function fixtures(scene, data, concrete, manager, beforeGeometry = 
   root.updateMatrixWorld()
   root.traverse((obj) => {
     if (!obj.isMesh) return
-    const key = obj.geometry.id + '/' + obj.material.id
+    const materials = Array.isArray(obj.material) ? obj.material : [obj.material]
+    const key = obj.geometry.id + '/' + materials.map((material) => material.id).join(',')
     if (!batches.has(key)) batches.set(key, [])
     batches.get(key).push(obj)
   })

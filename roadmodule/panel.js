@@ -1,5 +1,49 @@
 ﻿import { presets } from './atmosphere.js'
 
+const settingsKey = 'roadmodule:takuhoku:settings'
+const settingsGroups = ['clock', 'weather', 'street', 'sign', 'signals', 'extension', 'curb', 'drains', 'display']
+
+function settingsProfile(data) {
+  const settings = Object.fromEntries(settingsGroups.map((group) => [
+    group, Object.fromEntries(Object.entries(data[group]).filter(([, value]) =>
+      ['number', 'boolean', 'string'].includes(typeof value),
+    )),
+  ]))
+  // The editable distances are settings. Approach and side stay in junction.json.
+  settings.drains.distances = data.drains.points.map(([, , distance]) => distance)
+  return { version: 1, settings }
+}
+
+function applyProfile(data, profile) {
+  if (profile?.version !== 1 || !profile.settings) return
+  const supported = settingsProfile(data).settings
+  for (const group of settingsGroups) {
+    for (const [key, current] of Object.entries(supported[group])) {
+      const value = profile.settings[group]?.[key]
+      if (typeof value !== typeof current || typeof value === 'object') continue
+      if (typeof value === 'number' && !Number.isFinite(value)) continue
+      if (group === 'weather' && key === 'preset' && !presets[value]) continue
+      if (group === 'clock' && key === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(value)) continue
+      if (group === 'clock' && key === 'time' && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)) continue
+      data[group][key] = value
+    }
+  }
+  const distances = profile.settings.drains?.distances
+  if (Array.isArray(distances)) data.drains.points.forEach((point, index) => {
+    if (Number.isFinite(distances[index])) point[2] = distances[index]
+  })
+}
+
+export function restoreSettings(data) {
+  const defaults = settingsProfile(data)
+  try {
+    applyProfile(data, JSON.parse(localStorage.getItem(settingsKey)))
+  } catch {
+    // Storage can be disabled and previously saved JSON can be malformed.
+  }
+  return defaults
+}
+
 const icons = {
   lamp: 'M5 22V7Q5 3 10 3H14V6 M9 10Q9 6 14 6Q19 6 19 10Z M14 13V17 M10 13L8 16 M18 13L20 16',
   guide: 'M3 3H21V16H3Z M7 16V22 M17 16V22 M12 13V6 M9 9L12 6L15 9',
@@ -24,9 +68,18 @@ for (const el of document.querySelectorAll('[data-icon]')) {
   )
 }
 
-export function panel(data, changed) {
+export function panel(data, defaults, updateModel) {
   const $ = (s) => document.querySelector(s)
-  const initial = structuredClone(data)
+  const status = $('#settings-status')
+  const changed = (group, key) => {
+    try {
+      localStorage.setItem(settingsKey, JSON.stringify(settingsProfile(data)))
+      status.textContent = ''
+    } catch {
+      status.textContent = '設定をブラウザに保存できませんでした。'
+    }
+    updateModel(group, key)
+  }
   const grid = $('#grid')
   const setGrid = () => grid.setAttribute('aria-pressed', data.display.grid)
   const sync = [
@@ -76,8 +129,17 @@ export function panel(data, changed) {
   }
   $('#open').onclick = toggle
   $('#close').onclick = toggle
+  $('#export-settings').onclick = () => {
+    const json = JSON.stringify(settingsProfile(data), null, 2) + '\n'
+    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'takuhoku-settings.json'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
   $('#reset').onclick = () => {
-    Object.assign(data, structuredClone(initial))
+    applyProfile(data, defaults)
     refresh()
     changed('all')
   }
@@ -197,6 +259,9 @@ export function panel(data, changed) {
         ['normals', 'Normal Map'],
         ['normal', '法線強度', 0, 1.5, 0.01],
         ['roughness', '粗さ', 0.2, 1, 0.01],
+        ['reflection', '環境反射', 0, 1, 0.01],
+        ['wetReflection', '雨天時の反射', 0, 1, 0.01],
+        ['wetRoughness', '雨天時の粗さ', 0.5, 1, 0.01],
         ['scale', 'テクスチャ倍率', 0.5, 2, 0.05],
       ],
     ],
@@ -204,6 +269,8 @@ export function panel(data, changed) {
       'display',
       '表示・光源',
       [
+        ['headBob', '歩行時の視点の揺れ'],
+        ['headBobAmount', '視点の揺れ幅', 0, 2, 0.05, '倍'],
         ['ao', '接触陰影（SSAO）'],
         ['shadow', '影'],
         ['grid', 'グリッド'],

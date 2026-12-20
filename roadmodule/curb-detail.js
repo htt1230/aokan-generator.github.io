@@ -1,4 +1,4 @@
-import * as T from '../three.module.min.js'
+import * as T from './three.module.min.js'
 
 // Use a separate stream per block so edits to one drain cannot move other plants.
 function randomStream(seed) {

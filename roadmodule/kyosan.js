@@ -1,4 +1,4 @@
-import * as T from '../three.module.min.js'
+import * as T from './three.module.min.js'
 
 // Local origin on front fascia, +Z toward approaching traffic. Dimensions in metres.
 // Join successive rounded profiles. End caps use a fan so bowed ends stay smooth.
