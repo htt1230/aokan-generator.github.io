@@ -9,6 +9,9 @@
   "metresPerPixel": 0.8714,
   "westward": true,
   "coordinateDescription": "x は画像原点から西向きの画素座標。y は南向き。枝道の端は概ね10 m先。",
+  "widths": [[10,10,2.6,2.6,0.7],[]],
+  "endTaper": [110,35,[12,12,2.6,2.6,0.7]],
+  "walkGaps": [[-2066,-648]],
   "sections": [
     [
       -2596,

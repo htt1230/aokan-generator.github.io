@@ -5,6 +5,7 @@
     "longitude"
   ],
   "crs": "WGS84",
+  "alignment": {"file":"vector.json","rebuild":"extract_vector.py","coordinates":"local X,Z metres","source":"国土地理院 地理院地図Vector（試験公開）を加工して作成"},
   "sites": [
     {
       "id": "takuhoku-6-7",

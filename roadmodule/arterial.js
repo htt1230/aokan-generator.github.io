@@ -1,163 +1,226 @@
 import * as T from './three.module.min.js'
 import { clamp, mix } from './surface.js'
 import { projectNorth } from './north-extension.js'
+import { approach, dist, ease, mix2 as blend, profile, stripes } from './alignment.js'
 
-const blend = (a, b, t) => a.map((v, i) => mix(v, b[i], t))
-
-// Survey coordinates use photo pixels. The fixture ties the first section to
-// the existing mesh and subsequently uses the surveyed sections and openings.
-export function buildArterial(group, survey, project, join, mats, curb, Layer, sidewalk, wall) {
-  const rows = survey.sections
-  const first = rows[0][0], last = rows.at(-1)[0]
-  const centers = rows.map(([,north,south]) => (north+south)/2)
-  const slopes = centers.slice(1).map((y,i)=>(y-centers[i])/(rows[i+1][0]-rows[i][0]))
-  const tangents = centers.map((_,i) => {
-    const a=slopes[i-1] ?? slopes[i], b=slopes[i] ?? slopes[i-1]
-    return a*b>0 ? 2*a*b/(a+b) : 0
-  })
-  const station = (x) => {
-    const next = rows.findIndex((row, i) => i > 0 && row[0] >= x)
-    const i = next < 0 ? rows.length-1 : next
-    const a = rows[i-1], b = rows[i]
-    const length = b[0]-a[0]
-    const t = clamp((x-a[0])/length)
-    const delta = t*(1-t)*length*((1-t)*(tangents[i-1]-slopes[i-1])+t*(slopes[i-1]-tangents[i]))
-    return blend(a.slice(1),b.slice(1),t).map(y=>y+delta)
+// Photo stations locate features only. The carriageway is fitted to the GSI
+// route, not to the midpoints of successive photo measurements.
+export function arterialLayout(data,west) {
+  const survey=west ? data.westArterial : data.eastArterial
+  const corridor=data.northExtension
+  const [zoom,x0,y0]=survey.tileOrigin
+  const scale=2**(corridor.tile[0]-zoom)
+  const sign=west?-1:1
+  const local=p=>projectNorth(corridor,p)
+  const project=([x,y])=>local([(scale*x0-corridor.tile[1])*256+sign*x*scale,
+    (scale*y0-corridor.tile[2])*256+y*scale])
+  const outline=corridor.terminalOutline.map(local)
+  const north=outline[west?4:5], south=outline[west?3:6]
+  const tie=corridor.arterialJoin
+  const join=[north,south,[north[0],tie.farBack],local(tie.nearBack[west?0:1])]
+  const origin=[tie.cuts[west?0:1][0],tie.medianZ]
+  const axis=approach(west?data.vectors.west:data.vectors.east,origin,[sign,0],
+    {tolerance:1.1,blend:42,joinLength:65,registrationTolerance:4.3})
+  const rows=survey.sections
+  function photo(x) {
+    const i=rows.findIndex(r=>r[0]>=x)
+    if(i===0) return project([x,(rows[0][1]+rows[0][2])/2])
+    const a=rows[(i<0?rows.length-1:i)-1],b=rows[i<0?rows.length-1:i]
+    return project([x,mix(a[1]+a[2],b[1]+b[2],(x-a[0])/(b[0]-a[0]))/2])
   }
-  const useLayers = () => Object.fromEntries(
-    ['road','line','walk','concrete','slab','joint'].map(name => [name,new Layer()]),
-  )
-  function mount(layers) {
-    for (const [name, layer] of Object.entries(layers)) {
-      if (!layer.positions.length) continue
-      const mesh = layer.mesh(name,mats[name])
-      mesh.name = 'arterial-' + name
-      group.add(mesh)
-    }
+  const at=x=>x===rows[0][0]?0:axis.nearest(photo(x))
+  const length=at(rows.at(-1)[0])
+  const [base,tapers]=survey.widths
+  const changes=[...tapers]
+  if(survey.endTaper) {
+    const [a,b,widths]=survey.endTaper
+    changes.push([length-a,length-b,widths])
   }
-  function edges(x) {
-    const weight = 1 - T.MathUtils.smoothstep(x, first, first + 30)
-    return station(x).map((y,i) => {
-      const vertex = project([x,y])
-      return vertex.map((v,j) => v + (join[i][j]-project([first,rows[0][i+1]])[j])*weight)
+  const width=profile(base,changes)
+  function edges(s) {
+    const [l,r,a,b]=width(s)
+    const frame=axis.frame(s)
+    return [-l,r,-l-a,r+b].map((d,i)=>{
+      const target=frame.offset(sign*d)
+      if(s>=65) return target
+      // Hermite residual for a skew cut. Match both position and tangent,
+      // without continuing the skew into an ordinary constant-width section.
+      const p=join[i]
+      const weight=1-ease(s/65)
+      return [target[0]+weight*(p[0]-origin[0]),
+        target[1]+weight*(p[1]-origin[1]-d)]
     })
   }
-  const onGround = ([x,z], height = 0) => [x,height,z]
-  function polygon(layer, points, height = 0) {
-    const vertices = points.map(p => new T.Vector2(...p))
-    for (const face of T.ShapeUtils.triangulateShape(vertices, []))
-      layer.triangle(...face.map(i => onGround(points[i],height)))
-  }
-  function addWall(layer,a,b) {
-    wall(layer,onGround(a),onGround(b))
-  }
-  const cuts = [...new Set([
-    ...rows.map(r => r[0]), ...survey.branches.flatMap(b => b.opening), first + 30,
-    ...Array.from({length: Math.ceil((last-first)/8)-1},(_,i) => first+(i+1)*8),
-    ...Array.from({length: Math.ceil((last-first)/90)-1},(_,i) => first+(i+1)*90),
-  ])].sort((a,b)=>a-b)
-  const indices = cuts.slice(1).map((b,i) => [cuts[i],b])
-  let layers = useLayers()
-  let chunkFrom = first
-  for (const [a,b] of indices) {
-    if (a - chunkFrom >= 88) {
-      mount(layers)
-      layers = useLayers()
-      chunkFrom = a
+  const intervals=xs=>xs.map(pair=>pair.map(at))
+  const medians=intervals(survey.medians), gaps=intervals(survey.lineGaps)
+  const missing=intervals(survey.walkGaps??[])
+  const branches=survey.branches.map(({side,opening,cut})=>{
+    let [a,b]=opening.map(at)
+    const initial=(a+b)/2
+    const route=data.vectors.branches[west?'west':'east']
+    const outward=(side?1:-1)*sign
+    const [dx,dz]=axis.frame(initial).tangent
+    const candidates=route.filter(([p,q])=>dist(p,axis.point(initial))<12 &&
+      outward*(dx*(q[1]-p[1])-dz*(q[0]-p[0]))>0.65*dist(p,q))
+    const branch=candidates.length===1?candidates[0]:null
+    if(branch) {
+      const shift=axis.nearest(branch[0])-initial
+      a=Math.max(0,a+shift)
+      b=Math.min(length,b+shift)
     }
-    const A = edges(a), B = edges(b)
+    const mid=(a+b)/2
+    const old=photo((opening[0]+opening[1])/2)
+    const p=axis.point(mid)
+    const measured=cut.map(project)
+    const center=blend(...measured,0.5)
+    const edge=edges(mid)[side]
+    const delta=center.map((x,i)=>x-old[i]+p[i]-edge[i])
+    const reach=Math.hypot(...delta)
+    let tips=measured.map(v=>v.map((x,i)=>x-center[i]+edge[i]+delta[i]*Math.min(1,11/reach)))
+    const [tx,tz]=axis.frame(mid).tangent
+    const along=p=>(p[0]-edge[0])*tx+(p[1]-edge[1])*tz
+    const depth=p=>outward*((p[1]-edge[1])*tx-(p[0]-edge[0])*tz)
+    tips.sort((p,q)=>along(p)-along(q))
+    // A map-axis cut can run down the branch instead of across it on
+    // steep bends. Never triangulate that cut through the through lanes.
+    if(branch) {
+      const [from,to]=branch
+      const [ux,uz]=to.map((v,i)=>(v-from[i])/dist(from,to))
+      const half=Math.min(dist(...measured)/2,(b-a)*0.4)
+      const run=dist(edge,p)/Math.abs(tx*uz-tz*ux)+10
+      tips=[-half,half].map(u=>[p[0]+ux*run-uz*u,p[1]+uz*run+ux*u]).sort((p,q)=>along(p)-along(q))
+    } else if(tips.some(p=>depth(p)<2) || along(tips[1])-along(tips[0])<2) {
+      const half=Math.min(dist(...measured)/2,(b-a)*0.4)
+      tips=[-half,half].map(u=>[edge[0]-outward*10*tz+tx*u,edge[1]+outward*10*tx+tz*u])
+    }
+    return {side,a,b,tips,branch}
+  })
+  return {axis,length,edges,width,sign,branches,missing,gaps,medians,project,survey,tie,join}
+}
+
+function buildArterial(group,layout,mats,curb,Layer,sidewalk,wall) {
+  const {axis,length,edges,width,sign,branches,missing,gaps,medians,project,survey,tie}=layout
+  const onGround=([x,z],h=0)=>[x,h,z]
+  function polygon(layer,points,h=0) {
+    const vertices=points.map(p=>new T.Vector2(...p))
+    for(const face of T.ShapeUtils.triangulateShape(vertices,[]))
+      layer.triangle(...face.map(i=>onGround(points[i],h)))
+  }
+  const layers={}
+  function flush() {
+    for(const name of ['road','line','walk','concrete','slab','joint']) {
+      if(layers[name]?.positions.length) {
+        const mesh=layers[name].mesh(name,mats[name])
+        mesh.name='arterial-'+name
+        group.add(mesh)
+      }
+      layers[name]=new Layer()
+    }
+  }
+  flush()
+  const cuts=[0,length,...branches.flatMap(b=>[b.a,b.b]),...missing.flat(),...medians.flat(),...gaps.flat()]
+  // Bound the change in orientation on bends without oversampling straights.
+  for(let s=0;s<length;) {
+    const turn=dist(axis.frame(s).tangent,axis.frame(s+2).tangent)
+    s+=turn>0.012?0.5:turn>0.006?1:2
+    if(s<length) cuts.push(s)
+  }
+  const stations=[...new Set(cuts)].sort((a,b)=>a-b)
+  const inside=(s,pairs)=>pairs.some(([a,b])=>s>=a && s<=b)
+  const boundary=(s,side,delta)=>{
+    // Inherit the exact paint edge at the junction, even on a skew cut.
+    const mark=tie.lines[side<0?0:1]+tie.lineWidth/2-tie.medianZ
+    const offset=mix(mark,side*width(s)[side<0?0:1]/2,ease(s/65))
+    return axis.frame(s).offset(sign*(offset+delta))
+  }
+  let chunk=0
+  for(let i=1;i<stations.length;i++) {
+    const a=stations[i-1], b=stations[i], mid=(a+b)/2
+    if(a-chunk>=80) {flush();chunk=a}
+    const A=edges(a), B=edges(b)
     layers.road.quad(onGround(A[0]),onGround(B[0]),onGround(B[1]),onGround(A[1]))
-    for (const side of [0,1]) {
-      const branches = survey.branches.filter(item => item.side === side)
-      if (branches.some(({opening:[begin,end]}) => a >= begin && b <= end)) continue
-      const hasWalk = (row) => Math.hypot(row[side][0]-row[side+2][0],row[side][1]-row[side+2][1]) >= curb.width + 0.25
-      if (!hasWalk(A) || !hasWalk(B)) {
-        addWall(layers.slab,A[side],B[side])
+    for(const side of [0,1]) {
+      const mouths=branches.filter(item=>item.side===side)
+      if(mouths.some(o=>mid>=o.a && mid<=o.b)) continue
+      if(inside(mid,missing)) {
+        wall(layers.slab,onGround(A[side]),onGround(B[side]))
         continue
       }
-      const transition = (d) => Math.min(...branches.flatMap(({opening})=>opening.map(x=>Math.abs(x-d)*survey.metresPerPixel)))
-      sidewalk(t => ({
-        inner: blend(A[side],B[side],t),
-        outer: blend(A[side+2],B[side+2],t),
-        amount: clamp(1-transition(mix(a,b,t))/curb.transition),
-        low: curb.low,
-      }), layers, curb, side, null, [], a, {simple:true,endCap:b===last,endRamp:true})
+      const distance=s=>Math.min(...mouths.flatMap(o=>[Math.abs(o.a-s),Math.abs(o.b-s)]),
+        ...missing.flat().map(end=>Math.abs(end-s)))
+      sidewalk(t=>({
+        inner:blend(A[side],B[side],t),outer:blend(A[side+2],B[side+2],t),
+        amount:clamp(1-distance(mix(a,b,t))/curb.transition),low:curb.low,
+      }),layers,curb,side,null,[],a,{simple:true,endCap:b===length,endRamp:true,spacing:0.4,continuous:true,
+        tangent:t=>{
+          const s=mix(a,b,t), p=edges(s-0.01)[side], q=edges(s+0.01)[side]
+          return [q[0]-p[0],q[1]-p[1]]
+        }})
     }
-  }
-  addWall(layers.slab,...edges(last).slice(0,2))
-  for (const {side,opening:[a,b],cut} of survey.branches) {
-    const mouth = cuts.filter(x=>x>=a && x<=b).map(x=>edges(x)[side])
-    const aCut = project(cut[0]), bCut = project(cut[1])
-    const corners = [mouth[0],mouth.at(-1)].map((p,i) => {
-      const q = i ? bCut : aCut
-      const control = [p[0]+(i?-1:1)*Math.min(3,Math.abs(q[0]-p[0])/2),p[1]]
-      return [0.2,0.4,0.6,0.8,1].map(t=>blend(blend(p,control,t),blend(control,q,t),t))
-    })
-    const outside = [...corners[1],...corners[0].reverse()]
-    polygon(layers.road,[...mouth,...outside])
-    const rim = [mouth.at(-1),...outside,mouth[0]]
-    rim.slice(1).forEach((p,i)=>addWall(layers.slab,rim[i],p))
-  }
-  for (const {quad,count,along} of survey.crossings) {
-    const [a,b,c,d] = along === 'x' ? quad : [quad[0],quad[3],quad[2],quad[1]]
-    for (let i=0;i<count;i++) {
-      const lo=i/count, hi=(i+0.58)/count
-      polygon(layers.line,[blend(a,b,lo),blend(a,b,hi),blend(d,c,hi),blend(d,c,lo)].map(project),0.001)
-    }
-  }
-  // The observed divided arterial starts at the existing median cut. Keep the
-  // median clear of the intermediate crossing and the terminal junction.
-  for (const [a,b] of survey.medians ?? [[first,327],[378,1068]]) {
-    const center = (x) => {
-      const [north,south] = edges(x)
-      return blend(north,south,0.5)
-    }
-    const ends = [a,...cuts.filter(x=>x>a && x<b),b]
-    function median(x,side) {
-      const c = center(x)
-      const width = 0.7 * Math.min(a===first?1:clamp((x-a)/9),clamp((b-x)/9))
-      if(x === first) return [survey.westward ? -22.8 : 23.8,-313.05+side*0.7]
-      return [c[0],c[1]+width*side]
-    }
-    ends.slice(1).forEach((x,i)=>{
-      const y=ends[i]
-      const points=[median(y,-1),median(x,-1),median(x,1),median(y,1)]
+    const island=medians.find(([lo,hi])=>mid>=lo && mid<=hi)
+    if(island) {
+      const [lo,hi]=island
+      const median=(s,side)=>axis.frame(s).offset(side*width(s)[4]*
+        Math.min(lo===0?1:ease((s-lo)/5),ease((hi-s)/5)))
+      const points=[median(a,-1),median(b,-1),median(b,1),median(a,1)]
       layers.concrete.quad(...points.map(p=>onGround(p,0.14)))
       for(const [p,q] of [[points[0],points[1]],[points[3],points[2]]])
         layers.concrete.quad(onGround(p),onGround(q),onGround(q,0.14),onGround(p,0.14))
-    })
-  }
-  // Lane separators: split at the mapped pedestrian and intersection openings.
-  const gaps = survey.lineGaps ?? [[329,377],[707,756],[1069,1163]]
-  for (let x=first+10;x<last-2;x+=10/survey.metresPerPixel) {
-    const end = Math.min(last,x+5/survey.metresPerPixel)
-    if(gaps.some(([a,b])=>x<b && end>a))continue
-    for(const fraction of [0.25,0.75]) {
-      const point=(s,n)=>{const e=edges(s);const [p,z]=blend(e[0],e[1],fraction);return [p,0.001,z+n]}
-      layers.line.quad(point(x,-0.075),point(end,-0.075),point(end,0.075),point(x,0.075))
+    }
+    const halfLine=tie.lineWidth/2
+    for(const [lo,hi] of stripes(a,b,5,5,0,gaps)) {
+      for(const side of [-1,1]) {
+        const line=(s,n)=>onGround(boundary(s,side,n),0.001)
+        layers.line.quad(line(lo,-halfLine),line(hi,-halfLine),line(hi,halfLine),line(lo,halfLine))
+      }
     }
   }
-  mount(layers)
+  wall(layers.slab,...edges(length).slice(0,2).map(p=>onGround(p)))
+  flush()
+  for(const {side,a,b,tips} of branches) {
+    const mouth=stations.filter(s=>s>=a && s<=b).map(s=>edges(s)[side])
+    const corners=[mouth[0],mouth.at(-1)].map((p,i)=>{
+      const q=tips[i]
+      const tangent=axis.frame(i?b:a).tangent
+      const control=p.map((x,j)=>x+(i?-1:1)*tangent[j]*Math.min(4,(b-a)/3))
+      return Array.from({length:16},(_,j)=>{
+        const t=(j+1)/16
+        return blend(blend(p,control,t),blend(control,q,t),t)
+      })
+    })
+    const outside=[...corners[1],...corners[0].reverse()]
+    polygon(layers.road,[...mouth,...outside])
+    const rim=[mouth.at(-1),...outside,mouth[0]]
+    rim.slice(1).forEach((p,i)=>wall(layers.slab,onGround(rim[i]),onGround(p)))
+  }
+  for(const {quad,count,along} of survey.crossings) {
+    const [a,b,c,d]=(along==='x'?quad:[quad[0],quad[3],quad[2],quad[1]]).map(project)
+    const center=blend(blend(a,b,0.5),blend(c,d,0.5),0.5)
+    const s=axis.nearest(center)
+    const anchor=axis.point(s)
+    const band=(t,far)=>{
+      if(along==='x') {
+        const branch=branches.filter(o=>o.side===(center[1]<anchor[1]?0:1))
+          .sort((l,r)=>Math.abs(l.a+l.b-2*s)-Math.abs(r.a+r.b-2*s))[0]
+        const mid=(branch.a+branch.b)/2
+        const p=blend(branch.tips[0],branch.tips[1],t)
+        return blend(edges(mid)[branch.side],p,far?0.52:0.18)
+      }
+      const row=edges(s+(far?1:-1)*dist(a,d)/2)
+      return blend(row[0],row[1],t)
+    }
+    for(let i=0;i<count;i++) {
+      const lo=i/count,hi=(i+0.58)/count
+      polygon(layers.line,[band(lo,false),band(hi,false),band(hi,true),band(lo,true)],0.001)
+    }
+  }
+  flush()
 }
 
-export function addEastArterial(group, data, mats, Layer, sidewalk, wall) {
-  const existing = data.northExtension
-  const survey = data.eastArterial
-  const offset = (survey.tileOrigin[1] - existing.tile[1]) * 256
-  const project = ([x,y]) => projectNorth(existing,[x+offset,y])
-  const north = projectNorth(existing,existing.terminalOutline[5])
-  const south = projectNorth(existing,existing.terminalOutline[6])
-  const join = [north,south,[north[0],-324.5],projectNorth(existing,[410,153])]
-  buildArterial(group,survey,project,join,mats,data.curb,Layer,sidewalk,wall)
+export function addEastArterial(group,data,mats,Layer,sidewalk,wall) {
+  buildArterial(group,arterialLayout(data,false),mats,data.curb,Layer,sidewalk,wall)
 }
 
-export function addWestArterial(group, data, mats, Layer, sidewalk, wall) {
-  const existing = data.northExtension
-  const survey = data.westArterial
-  const [,tileX,tileY] = survey.tileOrigin
-  const project = ([x,y]) => projectNorth(existing,[(2*tileX-existing.tile[1])*256-2*x,(2*tileY-existing.tile[2])*256+2*y])
-  const north = projectNorth(existing,existing.terminalOutline[4])
-  const south = projectNorth(existing,existing.terminalOutline[3])
-  const join = [north,south,[north[0],-324.5],projectNorth(existing,[303,140])]
-  buildArterial(group,survey,project,join,mats,data.curb,Layer,sidewalk,wall)
+export function addWestArterial(group,data,mats,Layer,sidewalk,wall) {
+  buildArterial(group,arterialLayout(data,true),mats,data.curb,Layer,sidewalk,wall)
 }

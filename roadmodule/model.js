@@ -1,4 +1,5 @@
-﻿import * as T from './three.module.min.js'
+﻿import { approach } from './alignment.js'
+import * as T from './three.module.min.js'
 import { point, clamp, mix } from './surface.js'
 import { openings, drain } from './drain.js'
 import { addManholes } from './manhole.js'
@@ -114,15 +115,18 @@ function ramp(arm, s, d, k) {
 function sidewalk(path, layers, k, segment, center = null, holes = [], start = 0, options = {}) {
   const { simple = false, endCap = true } = options
   // Arc length, rather than curve parameter, sets the block joints.
+  const divisions = options.continuous ? 1 : 160
   const samples = [{ ...path(0), length: 0 }]
-  for (let i = 1; i <= 160; i++) {
-    const sample = path(i / 160),
+  for (let i = 1; i <= divisions; i++) {
+    const sample = path(i / divisions),
       prev = samples.at(-1)
     samples.push({ ...sample, length: prev.length + distance(sample.inner, prev.inner) })
   }
   const total = samples.at(-1).length
   const stations = [0, total]
-  if (simple) {
+  if (options.continuous) {
+    for (let d=options.spacing; d<total; d+=options.spacing) stations.push(d)
+  } else if (simple) {
     if (options.spacing) for (let d = options.spacing; d < total; d += options.spacing) stations.push(d)
     // The hypothetical continuation keeps the cross-section, with enough
     // stations near the join to finish any existing driveway ramp.
@@ -137,13 +141,12 @@ function sidewalk(path, layers, k, segment, center = null, holes = [], start = 0
     const idx = samples.findIndex((s, i) => i > 0 && s.length >= d)
     const a = samples[idx - 1],
       b = samples[idx]
-    const t = (idx - 1 + (d - a.length) / (b.length - a.length)) / 160
+    const t = (idx - 1 + (d - a.length) / (b.length - a.length)) / divisions
     const { inner, outer, amount, low } = path(t)
     // A skewed lot boundary must not rotate the curb cross section.
     const before = path(t - 0.0001).inner
     const after = path(t + 0.0001).inner
-    const dx = after[0] - before[0]
-    const dz = after[1] - before[1]
+    const [dx,dz] = options.tangent?.(t) ?? [after[0]-before[0],after[1]-before[1]]
     const side = Math.sign(dx * (outer[1] - inner[1]) - dz * (outer[0] - inner[0]))
     const scale = side / Math.hypot(dx, dz)
     return { inner, outer, amount, low, nx: dz * scale, nz: -dx * scale }
@@ -239,6 +242,36 @@ function wall(layer, a, b) {
   layer.quad(a, b, [b[0], base, b[2]], [a[0], base, a[2]])
 }
 
+// Keep the detailed intersection (including clipped paint and drain holes)
+// in its surveyed frame. Bend the already clipped approach vertices together.
+export function armAxis(data,i) {
+  const arm=data.arms[i]
+  return approach(data.vectors.arms[i],point(i,arm.center,arm.end),point(i,0,1),
+    {tolerance:1.1,registrationTolerance:1.5,joinLength:50})
+}
+function fitArms(data,layers) {
+  for(let i=1;i<4;i++) {
+    const arm=data.arms[i], axis=armAxis(data,i)
+    const u=point(i,1,0), v=point(i,0,1)
+    const cache=new Map()
+    for(const layer of [layers.road,layers.line,layers.walk,layers.concrete,layers.slab,layers.joint]) {
+      const p=layer.positions
+      for(let k=0;k<p.length;k+=3) {
+        const s=p[k]*v[0]+p[k+2]*v[1]-arm.end
+        if(s<=0) continue
+        if(!cache.has(s)) cache.set(s,axis.frame(s))
+        const [x,z]=cache.get(s).offset(p[k]*u[0]+p[k+2]*u[1]-arm.center)
+        if(layer===layers.road || layer===layers.walk || layer===layers.line) {
+          layer.uv[2*k/3]=x/4
+          layer.uv[2*k/3+1]=-z/4
+        }
+        p[k]=x
+        p[k+2]=z
+      }
+    }
+  }
+}
+
 export function build(data, mats, poleBases = []) {
   const steps = buildSteps(data, mats, poleBases)
   let step = steps.next()
@@ -271,7 +304,8 @@ export function* buildSteps(data, mats, poleBases = []) {
       const pos = (x, d, y = 0) => xyz(at(edge - side * x, d), height(x) + y)
       const holes = openings(data, i, side)
       const end = arm.end + extra
-      const ds = [...new Set([arm.start, arm.end, end, ...holes.flatMap((o) => [o.start, o.end])])].sort((a, b) => a - b)
+      const regular = Array.from({length:Math.max(0,Math.ceil(extra/2)-1)},(_,n)=>arm.end+2*(n+1))
+      const ds = [...new Set([arm.start, arm.end, end, ...regular, ...holes.flatMap((o) => [o.start, o.end])])].sort((a, b) => a - b)
       const xs = [
         ...new Set([0, 0.06, 0.28, 0.63, 1.2, reach, ...holes.flatMap((o) => [o.min, o.max])]),
       ].sort((a, b) => a - b)
@@ -311,7 +345,7 @@ export function* buildSteps(data, mats, poleBases = []) {
             const d = mix(arm.end, end, t)
             return { inner: at(edge, d), outer: at(arm.back[j], d), ...ramp(arm, side, d, k) }
           },
-          layers, k, i * 3 + j, null, [], arm.end, { simple: true },
+          layers, k, i * 3 + j, null, [], arm.end, { simple: true, spacing: 2 },
         )
       }
     }
@@ -332,6 +366,7 @@ export function* buildSteps(data, mats, poleBases = []) {
     yield arm.name + '側の道路・歩道'
   }
   paintRoad(road, layers.line, data)
+  if(extension>0 && data.vectors?.arms) fitArms(data,layers)
   yield '道路標示'
   const group = new T.Group()
   for (const [name, layer] of Object.entries(layers)) {

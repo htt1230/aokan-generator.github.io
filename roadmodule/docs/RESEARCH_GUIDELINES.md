@@ -19,3 +19,9 @@
 - 地理院資料はレイヤーごとの区分と注意書き、撮影期間レイヤーで示される画像の提供元、第三者の権利、測量成果の利用手続を照合する。素材の公開条件または必要な承認が確認できたときに、出典を明記して保存する。[地理院タイル一覧](https://maps.gsi.go.jp/development/ichiran.html) ・ [国土地理院コンテンツ利用規約](https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html)
 - Google Maps・Street View はこの台帳では参照URL、パノラマID、カメラ位置と撮影年月、調査者の所見だけを記録する。共有されたスクリーンショットも元サービスの条件を確認する。画像の自動収集や転載は行わない。[Google Maps追加利用規約](https://www.google.com/help/terms_maps/) ・ [Google地理情報の利用ガイド](https://about.google/brand-resource-center/products-and-services/geo-guidelines/)
 - 一時画像と比較表示用の複製は、根拠が確認できたものだけ恒久保存に移す。保存できない資料は出典へのアクセス方法を残す。
+
+## 線形の取得と再利用
+
+[地理院地図Vectorの提供実験](https://github.com/gsi-cyberjapan/gsimaps-vector-experiment) の experimental_bvmap、Z16、road 層を使用。取得日、タイル番号、地図座標とモデル座標の関係は [vector.json](../survey/vector.json) の metadata に記録。2700番台の経路を抽出し、周辺65 mの2201・2411は照合用に切り出した。X,Zはローカルmで台帳の緯度・経度と異なる。格子間隔約0.109 mを位置精度と混同しない。配布時は「国土地理院 地理院地図Vector（試験公開）を加工して作成」と記載する。
+
+既存データで静的配信可能。再取得時のみPython 3.11以降、requests、mapbox-vector-tile 2系、Shapelyを用意し、roadmodule で `python survey/extract_vector.py` を実行する。vector.json を上書きするので変更差分を確認する。タイル範囲、分岐点、経路の選択は今回の範囲専用。新規道路では先に経路を設定して接続を点検し、[共通処理](ROAD_GENERATION.md) と [検証手順](QUALITY_CHECK.md) を通す。地図と写真が食い違う場合は両方の参照を残し、未確認の標示や設備を自動で確定しない。

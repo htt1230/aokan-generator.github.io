@@ -1,3 +1,4 @@
+import { approach, profile, ease, stripes as dashIntervals } from './alignment.js'
 import * as T from './three.module.min.js'
 import { clamp, mix } from './surface.js'
 
@@ -17,26 +18,28 @@ export function northAlignment(data) {
   const project = (p) => projectNorth(corridor, p)
   const last = corridor.sections.at(-1)
   const end = -project([(last[1] + last[2]) / 2, last[0]])[1]
-  // Fit the long tangent independently of the widening at the T junction.
-  // The first transition starts parallel to the existing approach.
   const origin = (arm.edges[0] + arm.edges[1]) / 2
   const half = (arm.edges[1] - arm.edges[0]) / 2
-  const smooth = T.MathUtils.smoothstep
+  const target=project([(last[1]+last[2])/2,last[0]])[0]
+  const raw=data.vectors.north.filter(p=>-p[1]<end)
+  const axis = approach([...raw,[target,-end]],[origin,-arm.end],[0,-1],{tolerance:0.85,registrationTolerance:1.25})
+  const widths = profile([half,half,arm.edges[0]-arm.back[0],arm.back[1]-arm.edges[1]],corridor.widths)
+  // This arm's fixed junctions and pole records are indexed by local northing.
+  // Invert the monotone northing rather than treating raw vertices as stations.
+  function station(d) {
+    let s=d-arm.end
+    for(let i=0;i<3;i++) s+=axis.point(s)[1]+d
+    return s
+  }
   function center(d) {
-    const run = Math.max(0, d - arm.end)
-    const tangent = run < 22 ? run * run / 44 : run - 11
-    return origin + tangent * 0.00125 + 0.59 * smooth(d, 244, end)
+    return mix(axis.point(station(d))[0],target,ease((d-end+65)/65))
   }
   function section(d) {
     const x = center(d)
-    const widen = smooth(d, arm.end, 130)
-    const approach = smooth(d, 238, end)
-    const width = mix(half, 5.08, widen) + 0.98 * approach
-    const west = mix(arm.edges[0] - arm.back[0], 2.88, widen) + 0.52 * approach
-    const east = mix(arm.back[1] - arm.edges[1], 2.95, widen) + 0.85 * approach
-    return [x - width, x + width, x - width - west, x + width + east]
+    const [left,right,west,east]=widths(station(d))
+    return [x-left,x+right,x-left-west,x+right+east]
   }
-  return { center, section, end }
+  return { center, section, end, axis }
 }
 
 export function addNorthExtension(group, data, mats, Layer, sidewalk, wall) {
@@ -75,7 +78,7 @@ export function addNorthExtension(group, data, mats, Layer, sidewalk, wall) {
       .map((offset) => [edges[0]+offset, height(edges[0]+offset, d, edges), -d])
   }
   const samples = [arm.end, end, end - 9, ...branches.flatMap(({ from, to }) => [from, to])]
-  for (let d = arm.end + 4; d < end; d += 4) samples.push(d)
+  for (let d = arm.end + 2; d < end; d += 2) samples.push(d)
   const stations = [...new Set(samples)].sort((a, b) => a - b)
   const chainage = [0]
   for (let i = 1; i < stations.length; i++) {
@@ -87,8 +90,7 @@ export function addNorthExtension(group, data, mats, Layer, sidewalk, wall) {
   const count = Math.round((limit - lastSolid - firstSolid - gap) / (dash + gap))
   const solidStart = firstSolid + count * (dash + gap) + gap
   const stripes = [[0, firstSolid], [solidStart, limit]]
-  for (let s = firstSolid + gap; s < solidStart; s += dash + gap)
-    stripes.push([s, s + dash])
+  stripes.push(...dashIntervals(firstSolid + gap, solidStart, dash, gap, firstSolid + gap))
 
   for (let start = 0; start < stations.length-1; start += 10) {
     const layers = makeLayers()
@@ -206,57 +208,63 @@ export function addNorthExtension(group, data, mats, Layer, sidewalk, wall) {
   // Turn from the north approach into the two independently surveyed arms.
   // Sample the roadway from the actual curb vertices to share the inside edge.
   const outline = corridor.terminalOutline.map(project)
+  const tie=corridor.arterialJoin
   function terminalCorner(side) {
     const start = [section(end)[side], -end]
     const startBack = [section(end)[side+2], -end]
     const tip = outline[side ? 7 : 2]
     const cut = outline[side ? 6 : 3]
-    const cutBack = project(side ? [410,153] : [303,140])
+    const cutBack = project(tie.nearBack[side])
     const tipBack = project(side ? [389,150] : [325,144])
     const edge = []
     const lerp = (a,b,t) => a.map((x,i) => mix(x,b[i],t))
-    const control = [start[0], tip[1] + (tip[1]-cut[1]) * (tip[0]-start[0]) / (cut[0]-tip[0])]
+    const control = [start[0], tip[1]]
     sidewalk((t) => {
       const inner = lerp(lerp(start,control,t),lerp(control,tip,t),t)
       return { inner, outer: lerp(startBack,tipBack,t), amount: 1, low: k.low }
     }, layers, k, side, null, [], 0, { simple: true, outline: edge, endRamp: true, endCap: false })
+    const exit=[]
+    const approachPoint=(p,q,t)=>[mix(p[0],q[0],t),mix(p[1],q[1],ease(t))]
     sidewalk((t) => ({
-      inner: lerp(tip,cut,t), outer: lerp(tipBack,cutBack,t),
+      inner: approachPoint(tip,cut,t), outer: approachPoint(tipBack,cutBack,t),
       amount: clamp(1 - t * Math.hypot(cut[0]-tip[0], cut[1]-tip[1]) / k.transition), low: k.low,
-    }), layers, k, side, null, [], 0, { simple: true, endCap: side === 0 ? !data.westArterial : !data.eastArterial })
-    return edge.concat([cut])
+    }), layers, k, side, null, [], 0, { simple: true, outline: exit, spacing: 0.4, endCap: side === 0 ? !data.westArterial : !data.eastArterial })
+    return edge.concat(exit.slice(1))
   }
-  const terminal = [...terminalCorner(0), outline[4], outline[5], ...terminalCorner(1).reverse()]
-  fill(layers.road, terminal)
+  const farEdge=[]
   // Across the T junction the far sidewalk and both median noses follow the arterial.
   sidewalk(t => ({
-    inner: outline[4].map((v,i) => mix(v,outline[5][i],t)),
-    outer: [mix(outline[4][0],outline[5][0],t), -324.5],
+    inner: [mix(outline[4][0],outline[5][0],t),mix(outline[4][1],outline[5][1],ease(t))],
+    outer: [mix(outline[4][0],outline[5][0],t), tie.farBack],
     amount: clamp(1 - (Math.min(Math.abs(t-0.30),Math.abs(t-0.72))*47 - 2) / k.transition),
     low: k.low,
-  }), layers, k, 0, null, [], 0, { simple: true, spacing: 0.3, endCap: !data.eastArterial })
-  for (const [cut, nose, stop] of [[-22.8,-11.25,-11.98],[23.8,13.9,16]]) {
+  }), layers, k, 0, null, [], 0, { simple: true, outline: farEdge, spacing: 0.3, endCap: !data.eastArterial })
+  const leftExit=terminalCorner(0), rightExit=terminalCorner(1).reverse()
+  const terminal=[...leftExit,...farEdge,...rightExit]
+  fill(layers.road,terminal)
+  const {medianZ,halfWidth}=tie
+  for (const [cut, nose, stop] of tie.cuts) {
     const sign = Math.sign(cut)
-    const border = [[cut,-313.75]]
+    const border = [[cut,medianZ-halfWidth]]
     for (let i = 0; i <= 16; i++) {
       const angle = Math.PI * i / 16
-      border.push([nose + sign*0.7*(1-Math.sin(angle)), -313.05-0.7*Math.cos(angle)])
+      border.push([nose + sign*halfWidth*(1-Math.sin(angle)), medianZ-halfWidth*Math.cos(angle)])
     }
-    border.push([cut,-312.35])
+    border.push([cut,medianZ+halfWidth])
     fill(layers.concrete, border, 0.14)
     for (let i = 1; i < border.length; i++) {
       const [x,z] = border[i-1], [u,v] = border[i]
       layers.concrete.quad([x,0,z], [u,0,v], [u,0.14,v], [x,0.14,z])
     }
-    for (const z of [-317.5, -308.55]) {
-      const finish = (z < -313) === (sign < 0) ? stop : nose
-      layers.line.quad([cut,0.001,z], [finish,0.001,z], [finish,0.001,z+0.15], [cut,0.001,z+0.15])
+    for (const z of tie.lines) {
+      const finish = (z < medianZ) === (sign < 0) ? stop : nose
+      layers.line.quad([cut,0.001,z], [finish,0.001,z], [finish,0.001,z+tie.lineWidth], [cut,0.001,z+tie.lineWidth])
     }
   }
   for (let i=1;i<terminal.length;i++) {
     const a = terminal[i-1], b = terminal[i]
-    if (data.eastArterial && a === outline[5] && b === outline[6]) continue
-    if (data.westArterial && a === outline[3] && b === outline[4]) continue
+    if (data.eastArterial && a === farEdge.at(-1) && b === rightExit[0]) continue
+    if (data.westArterial && a === leftExit.at(-1) && b === farEdge[0]) continue
     wall(layers.slab, [a[0],0,a[1]], [b[0],0,b[1]])
   }
   for (const [a,b,c,d] of corridor.terminalCrossings) {
