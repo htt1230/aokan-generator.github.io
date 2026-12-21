@@ -333,6 +333,10 @@ const motion = new WalkingMotion()
 let jumpRequested = false, walkYaw = 0, walkPitch = 0
 let stepPhase = 0, stepWeight = 0
 let sprintWeight = 0
+let fastMode = false
+function showFastMode() {
+  $('#speed-mode').textContent = fastMode ? '超速 ON（60 km/h）' : '超速 OFF'
+}
 function start() {
   if (walking) return
   if (!$('aside').hidden) $('#close').click()
@@ -388,6 +392,10 @@ document.addEventListener('mousemove', (e) => {
 })
 window.onkeydown = (e) => {
   if (!walking) return
+  if (e.code === 'KeyF' && !e.repeat) {
+    fastMode = !fastMode
+    showFastMode()
+  }
   if (e.code === 'Space') {
     e.preventDefault()
     if (!e.repeat) jumpRequested = true
@@ -398,9 +406,9 @@ window.onkeyup = (e) => keys.delete(e.code)
 window.onblur = () => { keys.clear(); jumpRequested = false }
 function walk(dt) {
   const v = new T.Vector3(+keys.has('KeyD') - keys.has('KeyA'), 0, +keys.has('KeyS') - keys.has('KeyW'))
-  const sprinting = v.lengthSq() > 0 && (keys.has('ShiftLeft') || keys.has('ShiftRight'))
+  const sprinting = !fastMode && v.lengthSq() > 0 && (keys.has('ShiftLeft') || keys.has('ShiftRight'))
   sprintWeight = T.MathUtils.lerp(sprintWeight, +sprinting, 1 - Math.exp(-dt * 5.5))
-  const speed = T.MathUtils.lerp(1.52 * 1.3, 3.85 * 1.5, sprintWeight)
+  const speed = fastMode ? 60 / 3.6 : T.MathUtils.lerp(1.52 * 1.3, 3.85 * 1.5, sprintWeight)
   v.normalize().applyAxisAngle(T.Object3D.DEFAULT_UP, walkYaw).multiplyScalar(speed)
   const extension = data.extension.meters
   const bounds = {
@@ -413,13 +421,13 @@ function walk(dt) {
   motion.update(dt, v.x, v.z, jumpRequested, floor, bounds)
   jumpRequested = false
   const pose = motion.pose
-  const fov = walkZoomFov + sprintWeight * 5
+  const fov = Math.min(85, walkZoomFov + (fastMode ? 10 : sprintWeight * 5))
   if (camera.fov !== fov) {
     camera.fov = fov
     camera.updateProjectionMatrix()
   }
   const distance = Math.hypot(pose.x - previousX, pose.z - previousZ)
-  const stepping = data.display.headBob && pose.grounded && !pose.fallen && distance > 0
+  const stepping = !fastMode && data.display.headBob && pose.grounded && !pose.fallen && distance > 0
   if (stepping) stepPhase += distance * (2 * Math.PI / T.MathUtils.lerp(1.58, 2.85, sprintWeight))
   stepWeight = pose.fallen || !data.display.headBob
     ? 0

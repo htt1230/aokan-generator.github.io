@@ -65,7 +65,7 @@ export class WalkingMotion {
     const moveSpeed = Math.hypot(velocityX, velocityZ)
 
     // Small substeps avoid tunnelling through the high face of a curb.
-    const steps = Math.max(1, Math.ceil(dt / 0.025))
+    const steps = Math.max(1, Math.ceil(dt / 0.025), Math.ceil(moveSpeed * dt / probeDistance))
     const h = dt / steps
     for (let i = 0; i < steps; i++) {
       const ground = floor(this.x, this.z)

@@ -1,6 +1,9 @@
 import { kyosan } from './kyosan.js'
 import * as T from './three.module.min.js'
 import { northAlignment } from './north-extension.js'
+import { arterialLayout } from './arterial.js'
+import { junctionSignals, planVergePoles } from './barato-fukui-fixtures.js'
+import { arterialSignals, arterialCrossings, himawariCrossings } from './barato-fukui-signal-plan.js'
 
 // Corner and approach directions checked against the June 2024 panorama.
 // Pole offsets and arm lengths remain estimates from the crossing outlines.
@@ -75,12 +78,15 @@ export async function fixtures(scene, data, concrete, manager, beforeGeometry = 
     return mesh
   }
   const poleBases = []
+  const postGeometries = new Map()
   function post(x, z, height, base, tip, mat) {
     poleBases.push({ x, z, radius: base + 0.008 })
     const group = new T.Group()
     root.add(group)
     group.position.set(x, 0, z)
-    add(group, new T.CylinderGeometry(tip, base, height, 24), mat, 0, height / 2, 0)
+    const key = [tip, base, height].join('/')
+    if (!postGeometries.has(key)) postGeometries.set(key, new T.CylinderGeometry(tip, base, height, 24))
+    add(group, postGeometries.get(key), mat, 0, height / 2, 0)
     rod(group, band, [0, 0, 0], [0, 0.28, 0], base + 0.008)
     for (const y of [1.02, 1.95, height - 0.28])
       rod(group, steel, [0, y, 0], [0, y + 0.045, 0], base + ((tip - base) * y) / height + 0.009)
@@ -96,7 +102,8 @@ export async function fixtures(scene, data, concrete, manager, beforeGeometry = 
 
   function signalSupport(mast, span, texture) {
     const tie = 2.34
-    rod(mast, steel, [0, 6.31, 0], [span, 6.31, 0], 0.042)
+    const pipeScale = Math.sqrt(Math.max(1, span / 3))
+    rod(mast, steel, [0, 6.31, 0], [span, 6.31, 0], 0.042 * pipeScale)
     for (const y of [5.45, 6.31]) rod(mast, band, [0, y - 0.06, 0], [0, y + 0.06, 0], 0.15)
     box(mast, band, 0.178, 5.45, 0, 0.13, 0.066, 0.085)
 
@@ -109,10 +116,11 @@ export async function fixtures(scene, data, concrete, manager, beforeGeometry = 
     path.add(new T.LineCurve3(elbow, end))
     path.add(new T.QuadraticBezierCurve3(end, vec([tie - 0.09, 6.04, 0]), vec([tie, 6.04, 0])))
     path.add(new T.LineCurve3(vec([tie, 6.04, 0]), vec([span, 6.04, 0])))
-    add(mast, new T.TubeGeometry(path, 80, 0.025, 12, false), steel, 0, 0, 0)
+    add(mast, new T.TubeGeometry(path, 80, 0.025 * pipeScale, 12, false), steel, 0, 0, 0)
     box(mast, band, tie, 6.168, 0, 0.055, 0.374, 0.068)
     for (const y of [6.04, 6.31]) rod(mast, steel, [tie, y, -0.05], [tie, y, 0.05], 0.013)
 
+    if (!texture) return
     const sign = metal(0xffffff, 0.6, 0.05)
     sign.map = texture
     // BoxGeometry orders the two sign faces last (+Z and -Z), with outward-facing UVs.
@@ -126,6 +134,7 @@ export async function fixtures(scene, data, concrete, manager, beforeGeometry = 
       }
     }
   }
+  const pedPipes = new Map()
   stations.forEach(([x, z], i) => {
     const mast = post(x, z, 7.95, 0.175, 0.112, pole)
     mast.rotation.y = (-i * Math.PI) / 2
@@ -143,15 +152,25 @@ export async function fixtures(scene, data, concrete, manager, beforeGeometry = 
     head(mast, span, 6.18, 0.246, 0, i % 2)
     // Two photographed installations: either side of the mast, or both
     // heads on a common side with independent upper and lower supports.
-    const pedestrianHeight = 3.33
     const paired = data.signals.pedLayouts?.[i] === 'paired'
     const pedMounts = [
       { x: paired ? -0.96 : -0.52, z: 0.13, angle: 0, axis: i % 2 },
       { x: paired ? -0.48 : 0.58, z: 0.03, angle: Math.PI / 2, axis: 1 - (i % 2) },
     ]
+    pedestrianHeads(mast, pedMounts, paired)
+    if (i === 2 || i === 3) {
+      for (const y of [6.35, 6.61, 7.3]) {
+        rod(mast, band, [0, y - 0.035, 0], [0, y + 0.035, 0], 0.154)
+        for (const s of [-1, 1]) rod(mast, black, [0, y, 0], [0.22 * s, y, 0], 0.032)
+      }
+    }
+  })
+
+  function pedestrianHeads(mast, pedMounts, paired = false, clamp = 0.158) {
+    const pedestrianHeight = 3.33
     for (const side of [-1, 1]) {
       const y = pedestrianHeight + side * 0.43
-      rod(mast, band, [0, y - 0.033, 0], [0, y + 0.033, 0], 0.158)
+      rod(mast, band, [0, y - 0.033, 0], [0, y + 0.033, 0], clamp)
     }
     for (const mount of pedMounts) {
       const { x, z, angle, axis } = mount
@@ -165,7 +184,7 @@ export async function fixtures(scene, data, concrete, manager, beforeGeometry = 
         // longer arm, avoiding two overlapping tubes at the pole clamp.
         const start = paired && angle !== 0
           ? new T.Vector3(-0.39, y, 0.013)
-          : new T.Vector3(Math.sign(backX) * 0.15, y, 0)
+          : new T.Vector3(Math.sign(backX) * (clamp - 0.008), y, 0)
         const bend = new T.Vector3(backX, y, backZ)
         const end = new T.Vector3(backX, mountY, backZ)
         const bendStart = bend.clone().lerp(start, 0.11)
@@ -174,17 +193,13 @@ export async function fixtures(scene, data, concrete, manager, beforeGeometry = 
         pipe.add(new T.LineCurve3(start, bendStart))
         pipe.add(new T.QuadraticBezierCurve3(bendStart, bend, bendEnd))
         pipe.add(new T.LineCurve3(bendEnd, end))
-        add(mast, new T.TubeGeometry(pipe, 24, 0.025, 8, false), steel, 0, 0, 0)
+        const key = [paired, clamp, x, z, angle, side].join('/')
+        if (!pedPipes.has(key)) pedPipes.set(key, new T.TubeGeometry(pipe, 24, 0.025, 8, false))
+        add(mast, pedPipes.get(key), steel, 0, 0, 0)
         rod(mast, band, [backX, mountY - 0.022, backZ], [backX, mountY + 0.022, backZ], 0.039)
       }
     }
-    if (i === 2 || i === 3) {
-      for (const y of [6.35, 6.61, 7.3]) {
-        rod(mast, band, [0, y - 0.035, 0], [0, y + 0.035, 0], 0.154)
-        for (const s of [-1, 1]) rod(mast, black, [0, y, 0], [0.22 * s, y, 0], 0.032)
-      }
-    }
-  })
+  }
 
   // Power runs along the west and north verges. The opposing lines carry communications.
   function distribution(x, z, angle, transformers) {
@@ -232,7 +247,7 @@ export async function fixtures(scene, data, concrete, manager, beforeGeometry = 
   cableEnd.transparent = true
   cableEnd.depthWrite = false
   cableEnd.vertexColors = true
-  function cable(a, b, sag, r, end = 0) {
+  function cable(a, b, sag, r, end = 0, batch) {
     const points = []
     // Symmetric catenary deflection relative to the inclined chord.
     const k = (4 * sag) / Math.hypot(b.x - a.x, b.z - a.z)
@@ -244,6 +259,10 @@ export async function fixtures(scene, data, concrete, manager, beforeGeometry = 
     }
     const curve = new T.CatmullRomCurve3(points)
     const tube = new T.TubeGeometry(curve, 32, r, 6, false)
+    if (batch) {
+      batch.push(tube)
+      return
+    }
     if (end) {
       const colors = []
       const uv = tube.attributes.uv
@@ -254,6 +273,29 @@ export async function fixtures(scene, data, concrete, manager, beforeGeometry = 
       tube.setAttribute('color', new T.Float32BufferAttribute(colors, 4))
     }
     add(root, tube, end ? cableEnd : black, 0, 0, 0)
+  }
+  function addCableBatch(tubes) {
+    if (!tubes.length) return
+    const vertexCount = tubes.reduce((total, tube) => total + tube.attributes.position.count, 0)
+    const indexCount = tubes.reduce((total, tube) => total + tube.index.count, 0)
+    const positions = new Float32Array(3 * vertexCount)
+    const normals = new Float32Array(3 * vertexCount)
+    const IndexArray = vertexCount > 65536 ? Uint32Array : Uint16Array
+    const indices = new IndexArray(indexCount)
+    let vertexOffset = 0, indexOffset = 0
+    for (const tube of tubes) {
+      positions.set(tube.attributes.position.array, 3 * vertexOffset)
+      normals.set(tube.attributes.normal.array, 3 * vertexOffset)
+      for (const index of tube.index.array) indices[indexOffset++] = index + vertexOffset
+      vertexOffset += tube.attributes.position.count
+      tube.dispose()
+    }
+    const geometry = new T.BufferGeometry()
+    geometry.setAttribute('position', new T.BufferAttribute(positions, 3))
+    geometry.setAttribute('normal', new T.BufferAttribute(normals, 3))
+    geometry.setIndex(new T.BufferAttribute(indices, 1))
+    geometry.name = 'arterial-overhead-lines'
+    add(root, geometry, black, 0, 0, 0)
   }
   function run(a, b, alongX, u, y, sag, r) {
     const points = [a, b].map((p) => p.localToWorld(new T.Vector3(u, y, 0)))
@@ -302,11 +344,11 @@ export async function fixtures(scene, data, concrete, manager, beforeGeometry = 
       for (const y of [6.35, 6.61, 7.3]) rod(mast, band, [0,y-0.04,0], [0,y+0.04,0], 0.15)
       return mast
     })
-    function span(a, b, u, y, radius) {
+    function span(a, b, u, y, radius, batch) {
       const start = a.localToWorld(vec([u, y, 0]))
       const finish = b.localToWorld(vec([u, y, 0]))
       const length = start.distanceTo(finish)
-      cable(start, finish, length * length * (radius > 0.02 ? 0.00048 : 0.00061), radius)
+      cable(start, finish, length * length * (radius > 0.02 ? 0.00048 : 0.00061), radius, 0, batch)
     }
     feeders.forEach((frame, i) => {
       const previous = feeders[i-1] ?? nw
@@ -339,6 +381,68 @@ export async function fixtures(scene, data, concrete, manager, beforeGeometry = 
     for (const u of [-0.48, 0.48]) {
       span(farWest, farEast, u, 9.3, 0.016)
       span(farWest, farEast, u, 7.03, 0.032)
+    }
+    const signalFacing = { west: -Math.PI / 2, east: Math.PI / 2, south: 0 }
+    const vehicleMasts = new Map()
+    function vehicleSignal(plan) {
+      const { mast: [x, z], approach, yaw, span: armLength, phase, ground = 0 } = plan
+      const mast = post(x, z, 7.5, 0.175, 0.112, pole)
+      vehicleMasts.set(plan, mast)
+      mast.rotation.y = yaw ?? signalFacing[approach]
+      // Bare verges sit below the road datum. Keep the head height above pavement.
+      if (ground < 0) rod(mast, pole, [0, ground, 0], [0, 0, 0], 0.175)
+      signalSupport(mast, armLength)
+      head(mast, armLength, 6.18, 0.246, 0, phase)
+    }
+    function pedestrianPair({ ends, phase }) {
+      for (const [i, plan] of ends.entries()) {
+        const { mast: [x, z], ground = 0 } = plan
+        const [u, v] = ends[1 - i].mast
+        const shared = vehicleMasts.get(plan)
+        const mast = shared ?? post(x, z, 4.1, 0.116, 0.082, pole)
+        if (!shared && ground < 0) rod(mast, pole, [0, ground, 0], [0, 0, 0], 0.116)
+        const mount = new T.Group()
+        mast.add(mount)
+        mount.rotation.y = Math.atan2(u - x, v - z) - mast.rotation.y
+        pedestrianHeads(mount, [{ x: i ? -0.52 : 0.52, z: 0.13, angle: 0, axis: phase }],
+          false, shared ? 0.158 : 0.103)
+      }
+    }
+    junctionSignals.forEach(vehicleSignal)
+    himawariCrossings.forEach(pedestrianPair)
+
+    for (const side of ['west', 'east']) {
+      const westward = side === 'west'
+      if (!(westward ? data.westArterial : data.eastArterial)) continue
+      const arterial = arterialLayout(data, westward)
+      const vehicles = arterialSignals(arterial)
+      vehicles.forEach(vehicleSignal)
+      arterialCrossings(arterial, vehicles).forEach(pedestrianPair)
+      const { axis, edges, sign } = arterial
+      let previous = westward ? farWest : farEast
+      let batch = []
+      let chunk = 0
+      for (const { s, inset, transformers, connect } of planVergePoles(arterial, side)) {
+        const nextChunk = Math.floor(s / 160)
+        if (nextChunk !== chunk) {
+          addCableBatch(batch)
+          batch = []
+          chunk = nextChunk
+        }
+        const [dx, dz] = axis.frame(s).tangent
+        const [x, z] = edges(s)[2]
+        const mast = distribution(x - sign * dz * inset, z + sign * dx * inset,
+          Math.atan2(-sign * dx, -sign * dz), transformers)
+        if (connect) {
+          for (const u of [-0.89, -0.23, 0.89]) span(previous, mast, u, 11.91, 0.014, batch)
+          for (const u of [-0.48, 0.48]) {
+            span(previous, mast, u, 9.3, 0.016, batch)
+            span(previous, mast, u, 7.03, 0.023, batch)
+          }
+        }
+        previous = mast
+      }
+      addCableBatch(batch)
     }
     for (const i of [0, 4, 8]) {
       const frame = feeders[i]

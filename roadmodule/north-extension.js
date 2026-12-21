@@ -1,6 +1,7 @@
 import { approach, profile, ease, stripes as dashIntervals } from './alignment.js'
 import * as T from './three.module.min.js'
 import { clamp, mix } from './surface.js'
+import { addMedian } from './median.js'
 
 export function projectNorth(corridor, [px, py]) {
   const [ox, oy] = corridor.originPixel
@@ -245,17 +246,8 @@ export function addNorthExtension(group, data, mats, Layer, sidewalk, wall) {
   const {medianZ,halfWidth}=tie
   for (const [cut, nose, stop] of tie.cuts) {
     const sign = Math.sign(cut)
-    const border = [[cut,medianZ-halfWidth]]
-    for (let i = 0; i <= 16; i++) {
-      const angle = Math.PI * i / 16
-      border.push([nose + sign*halfWidth*(1-Math.sin(angle)), medianZ-halfWidth*Math.cos(angle)])
-    }
-    border.push([cut,medianZ+halfWidth])
-    fill(layers.concrete, border, 0.14)
-    for (let i = 1; i < border.length; i++) {
-      const [x,z] = border[i-1], [u,v] = border[i]
-      layers.concrete.quad([x,0,z], [u,0,v], [u,0.14,v], [x,0.14,z])
-    }
+    const frame = s => ({p:[cut + sign*s, medianZ], tangent:[sign,0]})
+    addMedian(layers, k, frame, () => halfWidth, -Math.abs(cut-nose), 0, {endNose:false})
     for (const z of tie.lines) {
       const finish = (z < medianZ) === (sign < 0) ? stop : nose
       layers.line.quad([cut,0.001,z], [finish,0.001,z], [finish,0.001,z+tie.lineWidth], [cut,0.001,z+tie.lineWidth])

@@ -1,6 +1,7 @@
 import * as T from './three.module.min.js'
 import { clamp, mix } from './surface.js'
 import { projectNorth } from './north-extension.js'
+import { addMedian } from './median.js'
 import { approach, dist, ease, mix2 as blend, profile, stripes } from './alignment.js'
 
 // Photo stations locate features only. The carriageway is fitted to the GSI
@@ -134,9 +135,15 @@ function buildArterial(group,layout,mats,curb,Layer,sidewalk,wall) {
     return axis.frame(s).offset(sign*(offset+delta))
   }
   let chunk=0
+  function finishChunk(to) {
+    for(const [lo,hi] of medians)
+      addMedian(layers,curb,axis.frame,s=>width(s)[4],lo,hi,{startNose:lo!==0,from:chunk,to})
+    flush()
+    chunk=to
+  }
   for(let i=1;i<stations.length;i++) {
     const a=stations[i-1], b=stations[i], mid=(a+b)/2
-    if(a-chunk>=80) {flush();chunk=a}
+    if(a-chunk>=80) finishChunk(a)
     const A=edges(a), B=edges(b)
     layers.road.quad(onGround(A[0]),onGround(B[0]),onGround(B[1]),onGround(A[1]))
     for(const side of [0,1]) {
@@ -157,16 +164,6 @@ function buildArterial(group,layout,mats,curb,Layer,sidewalk,wall) {
           return [q[0]-p[0],q[1]-p[1]]
         }})
     }
-    const island=medians.find(([lo,hi])=>mid>=lo && mid<=hi)
-    if(island) {
-      const [lo,hi]=island
-      const median=(s,side)=>axis.frame(s).offset(side*width(s)[4]*
-        Math.min(lo===0?1:ease((s-lo)/5),ease((hi-s)/5)))
-      const points=[median(a,-1),median(b,-1),median(b,1),median(a,1)]
-      layers.concrete.quad(...points.map(p=>onGround(p,0.14)))
-      for(const [p,q] of [[points[0],points[1]],[points[3],points[2]]])
-        layers.concrete.quad(onGround(p),onGround(q),onGround(q,0.14),onGround(p,0.14))
-    }
     const halfLine=tie.lineWidth/2
     for(const [lo,hi] of stripes(a,b,5,5,0,gaps)) {
       for(const side of [-1,1]) {
@@ -176,7 +173,7 @@ function buildArterial(group,layout,mats,curb,Layer,sidewalk,wall) {
     }
   }
   wall(layers.slab,...edges(length).slice(0,2).map(p=>onGround(p)))
-  flush()
+  finishChunk(length)
   for(const {side,a,b,tips} of branches) {
     const mouth=stations.filter(s=>s>=a && s<=b).map(s=>edges(s)[side])
     const corners=[mouth[0],mouth.at(-1)].map((p,i)=>{

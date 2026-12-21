@@ -28,6 +28,7 @@
     "茨戸福移通とあいの里循環通の四差路",
     "交差点各方向の横断歩道"
   ],
+  "estimated": ["車両用信号とモデルの4横断歩道の両端に歩行者用信号8基を仮配置。実際の信号の有無、本数、柱位置、向き、制御相は未確認"],
   "sources": [
     "https://ainosato-jibika.jp/access2.html"
   ],
@@ -36,7 +37,7 @@
   ],
   "model": {
     "status": "partial",
-    "files": ["arterial.js","survey/sapporo/kita-ku/ainosato/barato-fukui-east-sections.json"],
+    "files": ["arterial.js","barato-fukui-fixtures.js","barato-fukui-signal-plan.js","survey/sapporo/kita-ku/ainosato/barato-fukui-east-sections.json"],
     "remaining": ["停止線や信号・配電・排水の個別配置","地上写真で縁石・歩道を照合"]
   }
 }
