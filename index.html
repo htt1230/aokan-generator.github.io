@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#f2f5fa">
   <title>道路看板工房 | 青看板ジェネレーター・SVG出力</title>
   <meta name="description" content="道路看板工房は、北海道の道路案内標識をモデルに青看板を無料で作成できるブラウザーアプリです。地名・矢印・路線番号を編集し、完成した標識をSVGで保存できます。">
@@ -56,7 +56,7 @@
     }
   </script>
   <script src="./assets/opentype.min.js" defer></script>
-  <script type="module" src="./app.js"></script>
+  <script type="module" src="./editor-ui.js"></script>
 </head>
 <body class="studio">
   <a class="skip-link" id="skip-to-content" href="#start-title">本文へ移動</a>
@@ -85,6 +85,7 @@
             <button id="download" type="button" disabled><b>SVG</b>ベクター画像</button>
             <button id="download-png" type="button" disabled><b>PNG</b>サイズを指定</button>
             <button id="download-project" type="button"><b>JSON</b>プロジェクトファイル</button>
+            <p class="export-usage">加工・再配布・商用利用OK。クレジット表記は任意です。</p>
             
           </div>
         </div>
@@ -246,6 +247,8 @@
         <li>板面の文字や図形を選んで編集します。部品を追加するときは、部品を選んで板面をクリックします。道路や矢印は始点から終点までドラッグします。</li>
         <li>「作品を保存」でこのブラウザーに保存します。「書き出し」からSVG、PNG、プロジェクトJSONを保存できます。X共有では画像と投稿文をコピーできます。画像をPNGで保存して添付することもできます。3Dプレビュー内からは現在の角度を反映できます。</li>
       </ol>
+      <h3>作成した看板の利用</h3>
+      <p>道路看板工房で作成した看板は、個人利用・商用利用を問わず、加工・公開・再配布できます。道路看板工房のクレジット表記は任意です。追加した画像やロゴなどの第三者素材には、それぞれの利用条件が適用されます。</p>
     </section>
   </main>
   <main class="workspace" id="editor-workspace" tabindex="-1" hidden>
@@ -661,6 +664,8 @@
               <label>矢じりの張り出し<span class="unit"><input id="arrowhead-width" type="number" min="0" step="any"><span>%</span></span></label>
             </div>
             <label id="overpass-rim-field" hidden>青い縁の幅<span class="unit"><input id="overpass-rim" type="number" min="0" step="any"><span>mm</span></span></label>
+            <button type="button" class="secondary" id="toggle-bend" hidden>中間点を追加</button>
+            <p id="bend-hint" class="feedback" hidden>黄色い点をドラッグして道路を曲げます。</p>
             <label id="road-arrows-field" hidden>矢印の位置
               <select id="road-arrows">
                 <option value="none">なし</option>

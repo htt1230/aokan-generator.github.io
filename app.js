@@ -3,7 +3,7 @@ import { arrowAnchors, arrowEnds, arrowSnapGuides, boxAnchors, snapArrow } from 
 import { hasDistanceDigitStyle, latinFontNames, layoutKey, minFigureScale, newItem, normalizeImageCrop, normalizeNumber, normalizeSize, normalizeTextWidth, restoreEditor, sizeLimits, starterItems, storageKey, templateFor, templateJunction } from "./editor-state.js";
 import { constrain, defaultItemTextColor, drawSign, geometryFor, onBoard, ringPath, roadOverlaps, setAddressDigitFont, signLayerOrder, svgNode, usesLatinFont, warningsFor } from "./sign.js";
 import { cellText, plainText } from "./text-markup.js";
-import { arcRoadOutline, arcRoadPart, cornerRoadPart, defaultRoadWidth, joinedRoadParts, maxEndRetraction, recognizeRoadNetwork, roadArrowModes, roadArrowOutline, roadCenterline, roadPart, roadWidth, straightRoadJoin } from "./road-drawing.js";
+import { arcRoadOutline, arcRoadPart, cornerRoadPart, curvedRoadPath, defaultRoadWidth, joinedRoadParts, maxEndRetraction, recognizeRoadNetwork, roadArrowModes, roadArrowOutline, roadCenterline, roadPart, roadWidth, straightRoadJoin } from "./road-drawing.js";
 import { setupReferenceImage } from "./reference-image.js";
 import { applyHelveticaSvg } from "./helvetica-font.js";
 import { readJapaneseFontFile, saveJapaneseFontFile } from "./japanese-font.js";
@@ -248,12 +248,30 @@ function currentTemplate() {
       const [rx, ry] = rotateVector([(x - cx) * scale, (y - cy) * scale], angle);
       return [cx + dx + rx, cy + dy + ry];
     };
-    const placed = resized.map(transformPoint);
+    let placed = resized.map(transformPoint);
+    // Store the point relative to the chord so resizing and rotation preserve the bend.
+    const bend = settings.bend;
+    if (straightArrowKind(spec) === "line" && Number.isFinite(bend?.fraction) && Number.isFinite(bend.offset)) {
+      const { tail: a, head: b } = arrowEnds(placed, arrowSpecs[index]);
+      const vx = b[0] - a[0], vy = b[1] - a[1];
+      const length = Math.hypot(vx, vy);
+      if (length > 0.01) {
+        const k = bend.offset * scale / length;
+        const point = [a[0] + vx * bend.fraction - vy * k, a[1] + vy * bend.fraction + vx * k];
+        const part = roadPart(spec.key, [a, point, b], lineWidth * scale, lineWidth * scale, true);
+        placed = part.points;
+        arrowSpecs[index] = { ...spec, line: part.line, curved: true, bendPoint: point, label: "曲線道路",
+          headIndices: part.headIndices, tailIndices: part.tailIndices, headPointIndices: undefined,
+          capDirections: { head: part.head, tail: part.tail } };
+      }
+    }
     if (spec.roadStyle === "overpass") {
       const rim = Number.isFinite(settings.overpassRim) ? Math.max(0, settings.overpassRim) : lineWidth * 0.35;
       arrowSpecs[index] = { ...arrowSpecs[index], overpassRim: rim * scale };
     }
-    const drawing = useLayoutOutline ? drawContours([spec.layoutOutline], transformPoint)
+    const drawing = arrowSpecs[index].bendPoint
+      ? (roadArrows === "none" ? { d: curvedRoadPath(placed), points: placed } : roadArrowOutline(placed, roadArrows, true))
+      : useLayoutOutline ? drawContours([spec.layoutOutline], transformPoint)
       : ends.outline ? { d: contourPath(ends.outline, transformPoint), points: placed }
       : ends.contourPaths ? drawContours(ends.contourPaths, transformPoint) : circular ? arcRoadOutline({
       ...circular, center: transformPoint(circular.center), radius: circular.radius * scale,
@@ -1646,6 +1664,9 @@ function render() {
     const maxWidth = spec.circular ? Math.min(600, spec.circular.radius * 1.9) : arrowMaxWidth(spec);
     syncArrowMeasurement(byId("road-width"), spec.circular?.width ?? arrowRoadWidth(settings, spec),
       Math.min(arrowMinWidth(spec), maxWidth), scale, maxWidth);
+    byId("toggle-bend").hidden = straightKind !== "line" && !spec.bendPoint;
+    byId("toggle-bend").textContent = spec.bendPoint ? "中間点を削除して直線に戻す" : "中間点を追加";
+    byId("bend-hint").hidden = !spec.bendPoint;
     byId("road-arrows-field").hidden = !supportsRoadArrows(spec);
     byId("road-arrows").value = roadArrowMode(spec, settings);
     byId("overpass-rim-field").hidden = spec.roadStyle !== "overpass";
@@ -1690,6 +1711,11 @@ function render() {
       : svgNode("polygon", { ...attrs, points: points.map(point => point.join(",")).join(" ") })];
   });
   hitTargets.push(...arrowHandles, ...activeHeadHandles);
+  if (selectedSpec?.bendPoint && selectionCount() === 1) {
+    const [cx, cy] = selectedSpec.bendPoint;
+    hitTargets.push(svgNode("circle", { cx, cy, r: svgUiLength(9), class: "arrow-handle",
+      "data-bend": selectedArrow, style: "fill:#ffcf57;stroke:#18375c;stroke-width:2" }));
+  }
   if (selectedSpec?.tail && selectionCount() === 1) {
     const [x, y] = arrowEnds(chosenArrow, selectedSpec).tail;
     hitTargets.push(svgNode("circle", { cx: x, cy: y, r: svgUiLength(8), class: "arrow-handle", "data-arrow-tail": selectedArrow }));
@@ -2028,6 +2054,14 @@ byId("road-width").addEventListener("change", event => {
     updateArrow(selectedArrow, { roadWidth: arrowRoadWidth({ roadWidth: input.valueAsNumber / scale }, spec) });
   } else render();
 });
+byId("toggle-bend").addEventListener("click", () => {
+  const spec = currentTemplate().arrowSpecs[selectedArrow];
+  if (selectionCount() !== 1 || (!spec?.bendPoint && straightArrowKind(spec) !== "line")) return;
+  history.group = null;
+  updateArrow(selectedArrow, { bend: spec.bendPoint ? null : { fraction: 0.5, offset: 0 } });
+  svg.focus({ preventScroll: true });
+});
+
 byId("road-arrows").addEventListener("change", event => {
   if (!Number.isInteger(selectedArrow)) return;
   const spec = activeArrowLayout().arrowSpecs[selectedArrow];
@@ -3213,6 +3247,7 @@ function routeSnapLines() {
   const lines = template.arrowSpecs.flatMap((spec, index) => {
     if (template.hiddenArrows[index]) return [];
     const settings = arrowSettings(index);
+    if (spec.bendPoint) return [roadCenterline(spec, 0, 0)];
     const [cx, cy] = boxCenter(pointBounds(base.arrows[index]));
     const angle = arrowRotation(spec, settings), scale = arrowScale(settings);
     const { tail, head } = spec.endAdjustments;
@@ -3981,6 +4016,17 @@ svg.addEventListener("pointerdown", event => {
   const editingFigure = [id, arrow, arrowItem, arrowTail, figureEnd, widthHandle, scaleCorner].some(value => value !== undefined);
   event.preventDefault();
   svg.focus({ preventScroll: true });
+  if (event.target.dataset.bend !== undefined && !drawingRoad && placement?.kind !== "split") {
+    const index = Number(event.target.dataset.bend);
+    const template = currentTemplate(), spec = template.arrowSpecs[index];
+    const { head, tail } = arrowEnds(template.arrows[index], spec);
+    drag = { pointer: event.pointerId, initialState: structuredClone(state), start: pointerPosition(event),
+      movingBend: { index, head, tail, point: spec.bendPoint, scale: arrowScale(arrowSettings(index)) } };
+    history.group = "bend:" + index;
+    svg.setPointerCapture(event.pointerId);
+    controls.stage.classList.add("dragging");
+    return;
+  }
   if (placement?.kind === "split") {
     const cut = splitLineFigure(Number(arrowItem), id, pointerPosition(event));
     byId("placement-hint").textContent = cut ? "分割しました。続けてカットできます。" : "直線の途中をクリックしてください。";
@@ -4111,6 +4157,16 @@ svg.addEventListener("pointermove", event => {
       event.shiftKey ? [vx * (ratio - 1), vy * (ratio - 1)] : [x - drag.start.x, y - drag.start.y]);
     else if (drag.scaling.item) scaleItem(drag.scaling, ratio);
     else scaleArrow(drag.scaling, ratio);
+    return;
+  }
+  if (drag.movingBend) {
+    const { index, head, tail, point, scale } = drag.movingBend;
+    const vx = head[0] - tail[0], vy = head[1] - tail[1];
+    const px = point[0] + x - drag.start.x - tail[0], py = point[1] + y - drag.start.y - tail[1];
+    const length = Math.hypot(vx, vy);
+    const fraction = Math.max(0.05, Math.min(0.95, (px * vx + py * vy) / (length * length)));
+    const offset = (vx * py - vy * px) / (length * scale);
+    updateArrow(index, { bend: { fraction, offset } });
     return;
   }
   if (drag.arrowEnd) {
@@ -4608,4 +4664,53 @@ function ensureEditorFonts() {
     if (!byId("editor-workspace").hidden) render();
   });
   return editorFonts;
+}
+
+// Opt in from the mobile layout. A second finger takes over from the active tool.
+export function enableTouchView() {
+  const fingers = new Map();
+  let gesture;
+  function measure() {
+    const [a, b] = fingers.values();
+    const rect = viewport.getBoundingClientRect();
+    return {
+      x: (a.clientX + b.clientX - rect.width) / 2 - rect.left,
+      y: (a.clientY + b.clientY - rect.height) / 2 - rect.top,
+      span: Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)),
+    };
+  }
+  viewport.addEventListener("pointerdown", event => {
+    if (event.pointerType !== "touch" || !smallScreen.matches) return;
+    fingers.set(event.pointerId, event);
+    if (fingers.size === 1 && !gesture) return;
+    event.stopImmediatePropagation();
+    event.preventDefault();
+    if (fingers.size === 2) {
+      if (drag) endDrag(true);
+      panning = null;
+      viewport.classList.remove("panning");
+      gesture = { ...measure(), zoom, viewX, viewY };
+    }
+    for (const id of fingers.keys()) viewport.setPointerCapture(id);
+  }, true);
+  viewport.addEventListener("pointermove", event => {
+    if (!fingers.has(event.pointerId)) return;
+    fingers.set(event.pointerId, event);
+    if (!gesture || fingers.size !== 2) return;
+    const point = measure();
+    setZoom(gesture.zoom * point.span / gesture.span);
+    const factor = zoom / gesture.zoom;
+    setViewPosition(point.x + (gesture.viewX - gesture.x) * factor,
+      point.y + (gesture.viewY - gesture.y) * factor);
+  }, true);
+  function release(event) {
+    if (!fingers.delete(event.pointerId)) return;
+    if (!fingers.size) gesture = null;
+    else if (gesture && fingers.size === 2) gesture = { ...measure(), zoom, viewX, viewY };
+  }
+  for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, release, true);
+  window.addEventListener("blur", () => {
+    fingers.clear();
+    gesture = null;
+  });
 }
