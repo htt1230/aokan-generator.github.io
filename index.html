@@ -89,7 +89,7 @@
             
           </div>
         </div>
-        <button type="button" id="share-to-x" aria-label="Xで共有" title="Xで共有"><img width="19" height="19" src="./assets/icons/logo-white.png" alt=""></button>
+        <button type="button" id="share-to-x" aria-label="Xで共有" title="Xで共有"><img width="19" height="19" src="./assets/icons/logo-white.png" alt=""><span>共有</span></button>
       </div>
     </div>
   </header>
@@ -789,23 +789,37 @@
     </div>
   </dialog>
   <dialog id="x-share-dialog" class="project-dialog" aria-labelledby="x-share-title">
-    <header class="project-dialog-actions">
-      <h2 id="x-share-title">Xで共有</h2>
-      <button type="button" class="secondary" data-close-dialog>閉じる</button>
+    <header class="x-share-header">
+      <h2 id="x-share-title">看板をXに投稿</h2>
+      <button type="button" class="secondary" data-close-dialog autofocus>閉じる</button>
     </header>
-    <img id="x-share-preview" width="1200" height="675" alt="Xに投稿する看板画像" hidden>
-    <div class="project-actions">
-      <button id="x-share-copy-image" type="button" class="secondary" disabled>画像をコピー</button>
-      <button id="x-share-save-image" type="button" class="secondary" disabled>PNGで保存</button>
+    <div class="x-share-content">
+      <section class="x-share-section" aria-labelledby="x-share-image-title">
+        <h3 id="x-share-image-title">投稿する画像</h3>
+        <p id="x-share-image-status" role="status"></p>
+        <img id="x-share-preview" width="1200" height="675" alt="Xに投稿する看板画像" hidden>
+        <button id="x-share-native" type="button" class="primary" hidden disabled>画像を端末の共有メニューで送る</button>
+        <div class="x-share-actions">
+          <button id="x-share-save-image" type="button" class="secondary" disabled>PNGを保存</button>
+          <button id="x-share-copy-image" type="button" class="secondary" disabled>画像をコピー</button>
+        </div>
+        <p id="x-share-save-help" class="x-share-note" hidden>保存できないときは、上の画像を長押しして保存してください。</p>
+      </section>
+      <section class="x-share-section" aria-labelledby="x-share-copy-title">
+        <h3 id="x-share-copy-title"><label for="x-share-text">投稿文</label></h3>
+        <textarea id="x-share-text" rows="3" readonly></textarea>
+        <button id="x-share-copy-text" type="button" class="secondary">投稿文をコピー</button>
+      </section>
+      <p id="x-share-status" class="feedback" role="status"></p>
+      <details class="x-share-help">
+        <summary>Xアプリ内でうまく共有できないとき</summary>
+        <p>PNGを保存し、下のボタンでXの投稿画面を開いて画像を添付してください。投稿画面が開かない場合は、投稿文をコピーしてXアプリの新規投稿に貼り付けてください。</p>
+      </details>
     </div>
-    <label for="x-share-text">投稿文</label>
-    <textarea id="x-share-text" rows="3" readonly></textarea>
-    <div class="project-actions">
-      <button id="x-share-copy-text" type="button" class="secondary">投稿文をコピー</button>
-      <a id="x-share-intent" target="_blank" rel="noopener noreferrer">Xを開く</a>
-      <button id="x-share-native" type="button" class="secondary" hidden disabled>画像付きで共有</button>
-    </div>
-    <p id="x-share-status" class="feedback" role="status"></p>
+    <footer class="x-share-footer">
+      <p>投稿画面が開いたら、保存した画像を添付してください。</p>
+      <a id="x-share-intent" class="primary">Xの投稿画面を開く</a>
+    </footer>
   </dialog>
   <dialog id="reference-dialog" aria-labelledby="reference-title">
     <h2 id="reference-title">設計図・写真の板面の四隅を指定</h2>

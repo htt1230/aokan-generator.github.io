@@ -871,3 +871,36 @@
 }
 
 .export-usage { margin:4px; padding:8px; border-top:1px solid var(--line); font-size:12px; line-height:1.5; color:var(--muted) }
+
+/* X post preparation */
+#x-share-dialog {
+  width:min(465px,calc(100% - 20px)); max-height:min(760px,calc(100dvh - 20px));
+  padding:0; overflow:hidden; color:var(--ink); border-radius:16px;
+}
+#x-share-dialog[open] { grid-template-rows:auto minmax(0,1fr) auto; gap:0 }
+.x-share-header,.x-share-footer { padding:10px 14px; background:#fff }
+.x-share-header { display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--line) }
+.x-share-header h2 { font-size:17px; margin:0 }
+.x-share-content { overflow-y:auto; overscroll-behavior:contain; padding:12px 14px; display:grid; gap:12px; align-content:start }
+.x-share-section { display:grid; gap:8px; min-width:0 }
+.x-share-section h3 { font-size:14px; margin:0 }
+#x-share-preview { display:block; max-height:clamp(115px,31dvh,240px); object-fit:contain; background:#eef3f9; -webkit-touch-callout:default; user-select:auto }
+#x-share-preview[hidden] { display:none }
+.x-share-actions { display:flex; gap:8px; flex-wrap:wrap }
+.x-share-actions button { flex:1 }
+#x-share-dialog button { min-height:42px }
+#x-share-text { font-size:16px; resize:vertical; min-height:65px }
+.x-share-note,.x-share-footer p,.x-share-help,#x-share-image-status { font-size:13px; color:#465d75; margin:0; line-height:1.5 }
+#x-share-image-status:empty { display:none }
+.x-share-help summary { color:#1657a6; padding-block:7px; cursor:pointer }
+.x-share-help p { margin:4px 0 0 }
+.x-share-footer { border-top:1px solid var(--line); padding-bottom:max(10px,env(safe-area-inset-bottom)); display:grid; gap:6px }
+#x-share-intent { display:flex; align-items:center; justify-content:center; min-height:44px; text-decoration:none }
+@media (max-width:640px) {
+  .studio .topbar-inner { min-height:46px; padding-block:2px }
+  .studio .canvas-bar { padding-block:2px }
+  .studio .showcase { padding-block:8px 4px; gap:6px; --showcase-scene-height:clamp(160px,52vw,300px) }
+  .studio .showcase-copy { translate:none }
+  .studio .showcase:not([hidden]) + .start-heading { margin-top:12px }
+  .studio #share-to-x span { display:none }
+}

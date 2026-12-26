@@ -4356,6 +4356,7 @@ const xShareDialog = byId("x-share-dialog");
 const xSharePreview = byId("x-share-preview"), xShareText = byId("x-share-text"), xShareStatus = byId("x-share-status");
 const xShareCopyImage = byId("x-share-copy-image"), xShareSaveImage = byId("x-share-save-image");
 const xShareNative = byId("x-share-native");
+const xShareImageStatus = byId("x-share-image-status");
 let xShare;
 
 function canShareImageFile(file) {
@@ -4371,7 +4372,7 @@ async function openXShare(pose = null) {
   const title = projectTitle(state);
   const message = `「${title}」を道路看板工房で作成しました。\n#道路看板工房`;
   const url = document.querySelector('link[rel="canonical"]').href;
-  const intent = new URL("https://twitter.com/intent/tweet");
+  const intent = new URL("https://x.com/intent/tweet");
   intent.searchParams.set("text", message);
   intent.searchParams.set("url", url);
   const share = { text: `${message}\n${url}` };
@@ -4381,8 +4382,12 @@ async function openXShare(pose = null) {
   xShareCopyImage.disabled = xShareSaveImage.disabled = xShareNative.disabled = true;
   xShareNative.hidden = true;
   xSharePreview.hidden = true;
-  xShareStatus.textContent = "共有画像を作成しています。";
+  byId("x-share-save-help").hidden = true;
+  xShareDialog.querySelector(".x-share-help").open = false;
+  xShareStatus.textContent = "";
+  xShareImageStatus.textContent = "共有画像を準備しています…";
   xShareDialog.showModal();
+  xShareDialog.querySelector(".x-share-content").scrollTop = 0;
   try {
     const file = await createShareImage(pose?.surface ? null : createCurrentSvg(), title, pose,
       signFileName("png").replace(/\.png$/, "-share.png"));
@@ -4393,10 +4398,11 @@ async function openXShare(pose = null) {
     xSharePreview.hidden = false;
     xShareCopyImage.disabled = xShareSaveImage.disabled = false;
     xShareNative.hidden = xShareNative.disabled = !canShareImageFile(file);
-    xShareStatus.textContent = "";
+    byId("x-share-save-help").hidden = !matchMedia("(pointer:coarse)").matches;
+    xShareImageStatus.textContent = "";
   } catch (error) {
     console.error("Could not create X share image", error);
-    if (xShare === share) xShareStatus.textContent = "共有画像を作成できませんでした。";
+    if (xShare === share) xShareImageStatus.textContent = "共有画像を用意できませんでした。書き出しメニューからPNGを保存して添付できます。";
   }
 }
 
@@ -4416,7 +4422,9 @@ byId("x-share-copy-text").addEventListener("click", async () => {
     if (xShare !== share) return;
     xShareText.focus();
     xShareText.select();
-    xShareStatus.textContent = "投稿文を選択しました。Ctrl+C または ⌘C でコピーしてください。";
+    xShareStatus.textContent = matchMedia("(pointer:coarse)").matches
+      ? "投稿文を長押しして、端末のメニューからコピーしてください。"
+      : "投稿文を選択しました。Ctrl+C または ⌘C でコピーしてください。";
   }
 });
 xShareCopyImage.addEventListener("click", async () => {
@@ -4433,7 +4441,9 @@ xShareCopyImage.addEventListener("click", async () => {
 });
 xShareSaveImage.addEventListener("click", () => {
   const file = xShare?.file;
-  if (file) downloadFile(file, file.name);
+  if (!file) return;
+  downloadFile(file, file.name);
+  xShareStatus.textContent = "PNGの保存を開始しました。保存できない場合は画像を長押ししてください。";
 });
 xShareNative.addEventListener("click", async () => {
   const share = xShare;
@@ -4442,7 +4452,8 @@ xShareNative.addEventListener("click", async () => {
     await navigator.share({ files: [share.file], title: "道路看板工房", text: share.text });
   } catch (error) {
     if (error.name !== "AbortError" && xShare === share) {
-      xShareStatus.textContent = "共有できませんでした。画像をコピーするか、PNGで保存してください。";
+      xShareStatus.textContent = "端末の共有メニューを開けませんでした。PNGを保存して、Xの投稿画面で添付してください。";
+      xShareDialog.querySelector(".x-share-help").open = true;
     }
   }
 });
