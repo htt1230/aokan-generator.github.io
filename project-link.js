@@ -1,4 +1,5 @@
 const prefix = "#aokan1=";
+export const isProjectLink = hash => hash.startsWith(prefix);
 const maxBytes = 16 * 1024 * 1024;
 
 export function projectFile(state) {
@@ -25,7 +26,7 @@ export async function projectUrl(base, project) {
 }
 
 export async function readProjectLink(hash) {
-  if (!hash.startsWith(prefix)) return null;
+  if (!isProjectLink(hash)) return null;
   const payload = hash.slice(prefix.length);
   if (payload.length > maxBytes * 1.4 || !/^[A-Za-z0-9_-]+$/.test(payload)) {
     throw new Error("Invalid project link");

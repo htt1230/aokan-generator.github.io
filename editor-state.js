@@ -1,5 +1,6 @@
 import { boardBlues, bridgeDefaults, defaultBoardBlue, directions, drawingTextProfiles, expresswayPanel, frames, guidanceTextPresets, isPlainTextFigure, junctions, specialRoadLabels, templates, pictogramPaths } from "./templates.js";
 import { shields } from "./route-art.js";
+import { isLocalLatin } from "./latin-font.js";
 import { routes as dimensionedRoutes, roadnames as dimensionedRoadnames } from "./dimensioned-sign-art.js";
 
 export const storageKey = "aokan-generator:v1";
@@ -14,6 +15,7 @@ export const sizeLimits = { text: [25, 200], label: [25, 200], textbox: [25, 200
   ...Object.fromEntries(Object.keys(pictogramPaths).map(kind => [kind, [10, Infinity]])) };
 
 const has = (object, key) => Object.hasOwn(object, key);
+const validLatin = key => has(latinFontNames, key) || isLocalLatin(key);
 const text = (value, fallback = "") => typeof value === "string" ? value : fallback;
 
 export function normalizeNumber(value, route) {
@@ -57,7 +59,8 @@ function readItem(value) {
   const item = { id, kind, x, y, dx: Number.isFinite(value.dx) ? value.dx : 0, dy: Number.isFinite(value.dy) ? value.dy : 0,
     size: normalizeSize(kind, value.size), hidden: value.hidden === true };
   if (typeof value.textColor === "string" && /^#[0-9a-f]{6}$/i.test(value.textColor)) item.textColor = value.textColor.toLowerCase();
-  if (has(latinFontNames, value.latinFont)) item.latinFont = value.latinFont;
+  if (validLatin(value.latinFont)) item.latinFont = value.latinFont;
+  if (["ja", "ko", "zh-Hans", "zh-Hant", "ru"].includes(value.language)) item.language = value.language;
   if (hasDistanceDigitStyle(kind) && ["thin", "latin"].includes(value.distanceDigitStyle)) {
     item.distanceDigitStyle = value.distanceDigitStyle;
   }
@@ -105,7 +108,7 @@ function readItem(value) {
         if (Number.isFinite(saved[key])) part[key] = normalizeTextWidth(saved[key]);
       }
       if (Number.isFinite(saved.spacing)) part.spacing = Math.max(-100, Math.min(400, saved.spacing));
-      if (has(latinFontNames, saved.latinFont)) part.latinFont = saved.latinFont;
+      if (validLatin(saved.latinFont)) part.latinFont = saved.latinFont;
       if (saved.hidden === true) part.hidden = true;
       (item.badgeParts ??= {})[key] = part;
     }
@@ -500,7 +503,7 @@ export function restoreEditor(saved) {
     frame: has(frames, saved?.frame) ? saved.frame : "line",
     boardBlue: has(boardBlues, saved?.boardBlue) ? saved.boardBlue : defaultBoardBlue,
     ...(Number.isSafeInteger(saved?.japaneseFont) && saved.japaneseFont > 0 ? { japaneseFont: saved.japaneseFont } : {}),
-    latinFont: has(latinFontNames, saved?.latinFont) ? saved.latinFont : "bold",
+    latinFont: validLatin(saved?.latinFont) ? saved.latinFont : "bold",
     selected,
     layouts,
     addedArrows,
