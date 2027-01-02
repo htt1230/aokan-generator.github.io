@@ -4382,7 +4382,7 @@ async function openXShare(pose = null) {
   if (xShareDialog.open) return;
   if (xShare?.previewUrl) URL.revokeObjectURL(xShare.previewUrl);
   const title = projectTitle(state);
-  const message = `「${title}」を道路看板工房で作成しました。\n#道路看板工房 @imosuwa`;
+  const message = `「${title}」を道路看板工房で作成しました。\n#道路看板工房`;
   const hasImage = Object.values(state.layouts).some(items =>
     items.some(item => item.kind === "image" || item.kind === "specimen"));
   const share = {};
