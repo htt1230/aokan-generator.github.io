@@ -910,7 +910,7 @@ for (const key of ["119-a", "119-b", "119-c"]) {
   const { width, height, paths } = dimensionedRoadnames[key];
   const x = key === "119-a" ? 365 : width / 2;
   dimensionedTemplate(id, key.toUpperCase(), vertical ? "道路通称名（A-38）" : "道路通称名（A-36）", width, height, 67, [
-    { ...drawingPlace("street-name", vertical ? "大沼公園" : "地名", vertical ? "" : "Romaji", x, vertical ? 400 : 40, 100 / 3, 30),
+    { ...drawingPlace("street-name", vertical ? "大沼公園" : "石狩街道", vertical ? "" : "Ishikari Kaido", x, vertical ? 400 : 40, 100 / 3, 30),
       landmarkWidth: vertical ? 150 : 490, verticalPlace: vertical },
   ]);
   Object.assign(templates[id], { transparent: true, roadnameBase: paths });

@@ -146,7 +146,7 @@ function drawPerspectiveSurface(context, image, vertices) {
 function drawAngledSign(context, image, pose, box) {
   const scale = Math.min(box.width / image.width, box.height / image.height);
   const width = image.width * scale, height = image.height * scale;
-  const zoom = Math.max(0.45, Math.min(3, pose.zoom || 1));
+  const zoom = Math.max(1, Math.min(3, pose.zoom || 1));
   const pitch = (pose.pitch || 0) * Math.PI / 180;
   const yaw = (pose.yaw || 0) * Math.PI / 180;
   const perspective = pose.perspective && pose.boardWidth
@@ -171,23 +171,25 @@ function drawAngledSign(context, image, pose, box) {
     box.y + box.height / 2 + (y - center[1]) * fit];
   const vertices = projected.map(([x, y, w], index) => [...mapToCard([x, y]), w]);
   const corners = vertices.map(([x, y]) => [x, y]);
-  const back = local.map(([x, y]) => mapToCard(project(x, y, -6)));
-  const sideColors = ["#71849b", "#9aa9b8", "#526983", "#8798a9"];
-  for (let index = 0; index < 4; index++) {
-    const next = (index + 1) % 4;
-    polygon(context, [corners[index], corners[next], back[next], back[index]]);
-    context.fillStyle = sideColors[index];
+  if (!pose.transparent) {
+    const back = local.map(([x, y]) => mapToCard(project(x, y, -6)));
+    const sideColors = ["#71849b", "#9aa9b8", "#526983", "#8798a9"];
+    for (let index = 0; index < 4; index++) {
+      const next = (index + 1) % 4;
+      polygon(context, [corners[index], corners[next], back[next], back[index]]);
+      context.fillStyle = sideColors[index];
+      context.fill();
+    }
+    context.save();
+    context.shadowColor = "#00000070";
+    context.shadowBlur = 26;
+    context.shadowOffsetX = 0;
+    context.shadowOffsetY = 16;
+    polygon(context, corners);
+    context.fillStyle = "#183d73";
     context.fill();
+    context.restore();
   }
-  context.save();
-  context.shadowColor = "#00000070";
-  context.shadowBlur = 26;
-  context.shadowOffsetX = 0;
-  context.shadowOffsetY = 16;
-  polygon(context, corners);
-  context.fillStyle = "#183d73";
-  context.fill();
-  context.restore();
   if (!drawPerspectiveSurface(context, image, vertices)) {
     const [topLeft, topRight, , bottomLeft] = corners;
     const a = (topRight[0] - topLeft[0]) / image.width;
@@ -199,6 +201,7 @@ function drawAngledSign(context, image, pose, box) {
     context.drawImage(image, 0, 0);
     context.restore();
   }
+  if (pose.transparent) return;
   polygon(context, corners);
   context.strokeStyle = "#d7e0e8";
   context.lineWidth = 2;
@@ -271,6 +274,8 @@ export async function createShareImage(artwork, title, pose, fileName = "aokan-s
   context.fillStyle = pose ? "#8eb9f7" : "#245b9f";
   context.font = "600 19px 'Yu Gothic UI', 'Meiryo', sans-serif";
   context.fillText("#道路看板工房", 72, 610);
+  context.font = "500 24px Helvetica, Arial, sans-serif";
+  context.fillText("@imosuwa", 72, 502);
 
   const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
   if (!blob) throw new Error("Share image encoding failed");
@@ -922,6 +927,6 @@ function setupReflection(get) {
     tilt(pitch + step[0], yaw + step[1]);
   });
   openReflection.shareSnapshot = () => bitmap && dialog.open
-    ? { surface: face, pitch, yaw, zoom, perspective, boardWidth: board.clientWidth } : null;
+    ? { surface: face, transparent: plate.transparent, pitch, yaw, zoom, perspective, boardWidth: board.clientWidth } : null;
   return openReflection;
 }

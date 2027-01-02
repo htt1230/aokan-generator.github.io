@@ -1,3 +1,4 @@
+import { projectFile, projectUrl, readProjectLink } from "./project-link.js";
 import { arrowLabels, arrowPart, board, boardBlues, bridgeDefaults, customArrow, defaultArrowheadFactor, defaultBoardBlue, defaultLineGap, defaultRoadFlatMargin, directionLayoutDefaults, expresswayPanel, frames, guidanceTextHeight, guidanceTextPresets, isPlainTextFigure, junctions, landmarkArrowPart, landmarkPanelDefault, ringPoints, roundaboutDefaults, templates, textBoxDefaults, pictogramPaths } from "./templates.js";
 import { arrowAnchors, arrowEnds, arrowSnapGuides, boxAnchors, snapArrow } from "./arrow-snap.js";
 import { hasDistanceDigitStyle, latinFontNames, layoutKey, minFigureScale, newItem, normalizeImageCrop, normalizeNumber, normalizeSize, normalizeTextWidth, restoreEditor, sizeLimits, starterItems, storageKey, templateFor, templateJunction } from "./editor-state.js";
@@ -4341,14 +4342,8 @@ const createCurrentSvg = () => {
 };
 const openReflection = setupSignOutput(byId, createCurrentSvg, currentTemplate, signFileName);
 byId("download-project").addEventListener("click", () => {
-  const projectFile = {
-    format: "aokan-generator-project",
-    version: 1,
-    exportedAt: new Date().toISOString(),
-    document: structuredClone(state),
-  };
   downloadFile(
-    new Blob([JSON.stringify(projectFile, null, 2)], { type: "application/json;charset=utf-8" }),
+    new Blob([JSON.stringify(projectFile(state), null, 2)], { type: "application/json;charset=utf-8" }),
     signFileName("json"),
   );
 });
@@ -4370,15 +4365,15 @@ async function openXShare(pose = null) {
   if (xShareDialog.open) return;
   if (xShare?.previewUrl) URL.revokeObjectURL(xShare.previewUrl);
   const title = projectTitle(state);
-  const message = `「${title}」を道路看板工房で作成しました。\n#道路看板工房`;
-  const url = document.querySelector('link[rel="canonical"]').href;
-  const intent = new URL("https://x.com/intent/tweet");
-  intent.searchParams.set("text", message);
-  intent.searchParams.set("url", url);
-  const share = { text: `${message}\n${url}` };
+  const message = `「${title}」を道路看板工房で作成しました。\n#道路看板工房 @imosuwa`;
+  const hasImage = Object.values(state.layouts).some(items =>
+    items.some(item => item.kind === "image" || item.kind === "specimen"));
+  const share = {};
   xShare = share;
-  xShareText.value = share.text;
-  byId("x-share-intent").href = intent.href;
+  const intentLink = byId("x-share-intent");
+  intentLink.removeAttribute("href");
+  byId("x-share-copy-text").disabled = true;
+  xShareText.value = "看板の共有リンクを作成しています…";
   xShareCopyImage.disabled = xShareSaveImage.disabled = xShareNative.disabled = true;
   xShareNative.hidden = true;
   xSharePreview.hidden = true;
@@ -4388,6 +4383,28 @@ async function openXShare(pose = null) {
   xShareImageStatus.textContent = "共有画像を準備しています…";
   xShareDialog.showModal();
   xShareDialog.querySelector(".x-share-content").scrollTop = 0;
+  const home = document.querySelector('link[rel="canonical"]').href;
+  let url = home;
+  if (!hasImage) {
+    try {
+      url = await projectUrl(home, projectFile(state));
+    } catch (error) {
+      console.warn("Could not encode project link", error);
+    }
+  }
+  if (xShare !== share || !xShareDialog.open) return;
+  const intent = new URL("https://x.com/intent/tweet");
+  intent.searchParams.set("text", message);
+  intent.searchParams.set("url", url);
+  share.text = message + "\n" + url;
+  xShareText.value = share.text;
+  byId("x-share-copy-text").disabled = false;
+  intentLink.href = intent.href;
+  if (url === home) {
+    xShareStatus.textContent = "この作品はリンクで共有できないため、投稿文には道路看板工房のトップページを入れました。";
+  } else if (intent.href.length > 2000) {
+    xShareStatus.textContent = "長いリンクです。Xで開けない場合は投稿文をコピーしてください。";
+  }
   try {
     const file = await createShareImage(pose?.surface ? null : createCurrentSvg(), title, pose,
       signFileName("png").replace(/\.png$/, "-share.png"));
@@ -4397,7 +4414,7 @@ async function openXShare(pose = null) {
     xSharePreview.src = share.previewUrl;
     xSharePreview.hidden = false;
     xShareCopyImage.disabled = xShareSaveImage.disabled = false;
-    xShareNative.hidden = xShareNative.disabled = !canShareImageFile(file);
+    xShareNative.hidden = xShareNative.disabled = !share.text || !canShareImageFile(file);
     byId("x-share-save-help").hidden = !matchMedia("(pointer:coarse)").matches;
     xShareImageStatus.textContent = "";
   } catch (error) {
@@ -4725,3 +4742,20 @@ export function enableTouchView() {
     gesture = null;
   });
 }
+
+async function openSharedProject() {
+  const hash = location.hash;
+  try {
+    const saved = await readProjectLink(hash);
+    if (!saved || location.hash !== hash) return;
+    if (!Object.hasOwn(templates, saved.id)) throw new Error("Unknown template");
+    // A shared copy must never replace an existing named project or load a local font by ID.
+    delete saved.projectId;
+    delete saved.japaneseFont;
+    openProject(restoreEditor(saved));
+  } catch (error) {
+    byId("start-status").textContent = "共有リンクを読み込めませんでした。URLが最後まで含まれているか確認してください。";
+  }
+}
+window.addEventListener("hashchange", openSharedProject);
+openSharedProject();
