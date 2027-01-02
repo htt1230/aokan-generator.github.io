@@ -45,7 +45,8 @@ function wrapChoice(id) {
   select.replaceWith(field);
   field.append(value,select);
   return () => {
-    const text = select.selectedOptions[0]?.textContent ?? "";
+    const option = select.selectedOptions[0];
+    const text = option?.dataset.face ?? option?.textContent ?? "";
     if (value.textContent !== text) value.textContent = text;
   };
 }
@@ -127,13 +128,6 @@ function setupTextSettings() {
   });
   hex.addEventListener("blur", () => { hex.value = color.value.toUpperCase(); });
 
-  const font = get("item-latin-font");
-  get("item-latin-font-field").firstChild.textContent = "英数字の書体";
-  const details = font.closest("details");
-  const options = details.querySelector(".property-detail-body");
-  options.className = "type-options";
-  details.replaceWith(options);
-
   const help = get("text-markup-help");
   help.classList.add("property-details");
   help.querySelector("summary").textContent = "一部の文字だけ変える（タグの使い方）";
@@ -173,9 +167,6 @@ function setupTextSettings() {
   return () => {
     if (get("inspector").hidden) return;
     if (document.activeElement !== hex) hex.value = color.value.toUpperCase();
-    const current = get("latin-font").selectedOptions[0]?.text;
-    const title = current ? "既定 · " + current : "既定書体を使う";
-    if (font.options[0].text !== title) font.options[0].text = title;
     for (const update of refreshRows) update();
   };
 }
@@ -198,6 +189,7 @@ function setupControls() {
     addSlider("item-size","選択した項目の大きさ",200),
     addSlider("road-width","道路線の幅",600),
     ...["template","direction-layout","landmark-layout","distance-layout","board-blue","frame"].map(wrapChoice),
+    ...["place-latin","item-latin-font","item-language","distance-digit-style","japanese-font","latin-font"].map(wrapChoice),
   ];
   const update = () => sync.forEach(refresh => refresh());
   // The editor redraws the SVG after selection, drag, undo and project loading.

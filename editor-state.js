@@ -60,6 +60,7 @@ function readItem(value) {
     size: normalizeSize(kind, value.size), hidden: value.hidden === true };
   if (typeof value.textColor === "string" && /^#[0-9a-f]{6}$/i.test(value.textColor)) item.textColor = value.textColor.toLowerCase();
   if (validLatin(value.latinFont)) item.latinFont = value.latinFont;
+  if (kind === "text" && validLatin(value.placeLatinFont)) item.placeLatinFont = value.placeLatinFont;
   if (["ja", "ko", "zh-Hans", "zh-Hant", "ru"].includes(value.language)) item.language = value.language;
   if (hasDistanceDigitStyle(kind) && ["thin", "latin"].includes(value.distanceDigitStyle)) {
     item.distanceDigitStyle = value.distanceDigitStyle;
@@ -95,6 +96,8 @@ function readItem(value) {
     return { ...item, place: text(value.place) };
   }
   if (kind === "expressway") {
+    if (["route", "ic"].includes(value.badgeRole)) item.badgeRole = value.badgeRole;
+    if (typeof value.badgeBackground === "string" && /^#[0-9a-f]{6}$/i.test(value.badgeBackground)) item.badgeBackground = value.badgeBackground;
     for (const key of ["badgeWidth", "badgeHeight"]) {
       if (Number.isFinite(value[key]) && value[key] > 0) item[key] = value[key];
     }
@@ -162,9 +165,18 @@ function readItem(value) {
   return { ...item, route, number, autoSize };
 }
 
+function defaultTextFont(kind) {
+  if (kind === "text") return { placeLatinFont: "regular" };
+  return isPlainTextFigure(kind) ? { latinFont: "regular" } : {};
+}
+
 export function starterItems(template, previous, { randomPlaces = false } = {}) {
   const usedPlaces = new Set();
-  const items = (template.items ?? []).map(item => {
+  const items = (template.items ?? []).map(source => {
+    // Preset labels include distances, units and route numbers. Keep their
+    // original font inheritance; only the place line gets the lighter face.
+    const item = source.kind === "text" && !source.latinFont
+      ? { placeLatinFont: "regular", ...source } : source;
     if (!randomPlaces || !item.placeChoices) return readItem(item);
     const choices = item.placeChoices.filter(([place]) => !usedPlaces.has(place));
     const [place, roman] = choices[Math.floor(Math.random() * choices.length)];
@@ -175,7 +187,7 @@ export function starterItems(template, previous, { randomPlaces = false } = {}) 
     const defaults = directions[direction];
     const saved = previous?.[direction];
     items.push(readItem({
-      id: `text-${direction}`, kind: "text", x, y, size: textSize, dx: saved?.dx, dy: saved?.dy,
+      id: `text-${direction}`, kind: "text", placeLatinFont: "regular", x, y, size: textSize, dx: saved?.dx, dy: saved?.dy,
       place: text(saved?.place, defaults.place), roman: text(saved?.roman, defaults.roman),
     }));
     if (template.routeMarkers === false || saved?.route === "none") continue;
@@ -527,7 +539,7 @@ export function newItem(kind, items, x, y, properties = {}) {
   let index = 1;
   while (ids.has(`${kind}-${index}`)) index++;
   return readItem({
-    id: `${kind}-${index}`, kind, x, y,
+    id: `${kind}-${index}`, kind, x, y, ...defaultTextFont(kind),
     place: kind === "roadname" ? "道路通称名" : kind === "expressway" ? "高速道路" : isPlainTextFigure(kind) ? "テキスト" : "地名",
     roman: kind === "expressway" ? "E32" : kind === "distance" ? "300m" : "",
     subtitle: kind === "expressway" ? "EXPWY" : "", route: "national", number: "1", autoSize: kind === "route",

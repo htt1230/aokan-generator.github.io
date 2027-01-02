@@ -167,9 +167,9 @@
         <span class="start-preview"><img src="./assets/bus-stop/thumbnail.png" width="140" height="280" alt="" decoding="async"></span>
         <strong>バス停作成</strong><span>標識本体と停留所名を組み合わせる</span>
       </a>
-      <button class="start-card" data-start-template="drawing-mie-kawagoe" type="button">
-        <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-mie-kawagoe.webp" width="392" height="280" alt="" decoding="async"></span>
-        <strong>高速道路名とIC名の併記</strong><span>108-A · 4,200 × 3,000 mm · 写真からの推定寸法</span>
+      <button class="start-card" data-start-template="drawing-mie-kawagoe-ic" type="button">
+        <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-mie-kawagoe.webp" width="340" height="280" alt="" decoding="async"></span>
+        <strong>高速道路名とIC名の併記</strong><span>108-A · 3,400 × 2,800 mm · みえ川越IC</span>
       </button>
       <button class="start-card" data-start-template="drawing-advance-roadname" type="button">
         <span class="start-preview" aria-hidden="true"><img src="./assets/previews/drawing-advance-roadname.webp" width="323" height="280" alt="" decoding="async"></span>
@@ -304,6 +304,8 @@
         <button id="add-textbox" class="tool-button" type="button"><span aria-hidden="true">□</span>テキストボックス</button>
         <button id="add-route" class="tool-button" type="button"><span aria-hidden="true">⬡</span>路線番号</button>
         <button id="add-roadname" class="tool-button" type="button"><span aria-hidden="true">▰</span>道路通称名</button>
+        <button id="add-interchange" class="tool-button" type="button">高速道路名＋IC名</button>
+        <button id="add-ic" class="tool-button" type="button">IC名</button>
         <button id="add-expressway" class="tool-button" type="button"><span aria-hidden="true">E</span>高速道路</button>
         <button id="add-arrow" class="tool-button" type="button"><span aria-hidden="true">➜</span>矢印を追加</button>
         <button id="add-road" class="tool-button" type="button"><span aria-hidden="true">━</span>直線道路</button>
@@ -433,25 +435,31 @@
             </div>
           </section>
           <div class="property-card property-disclosures">
-            <details class="property-details">
-              <summary>書体と文字サイズの既定値</summary>
+            <details id="board-fonts" class="property-details">
+              <summary>板面の書体</summary>
               <div class="property-detail-body">
-                <label>日本語の書体<select id="japanese-font"><option value="">標準の日本語書体</option></select></label>
-                <label class="font-file">日本語フォントファイル（TTF・OTF）
-                  <input id="japanese-font-file" type="file" accept=".ttf,.otf">
-                </label>
+                <div class="font-default">
+                  <label>日本語の書体<select id="japanese-font"><option value="">M PLUS Rounded 1c（標準）</option></select></label>
+                  <label class="font-add">＋ 追加<input id="japanese-font-file" type="file" accept=".ttf,.otf" aria-label="日本語の書体を追加"></label>
+                </div>
                 <p id="japanese-font-status" class="feedback" role="status"></p>
-                <label>英数字の既定書体<select id="latin-font"></select></label>
-                <label class="font-file">英数字フォントファイル（TTF・OTF）
-                  <input id="latin-font-file" type="file" accept=".ttf,.otf">
-                </label>
+                <div class="font-default">
+                  <label>英数字の既定書体<select id="latin-font"></select></label>
+                  <label class="font-add">＋ 追加<input id="latin-font-file" type="file" accept=".ttf,.otf" aria-label="英数字の書体を追加"></label>
+                </div>
                 <p id="latin-font-status" class="feedback" role="status"></p>
+                <p>端末のTTF・OTFを追加できます。英数字は図形ごとの指定が優先されます。</p>
                 <details id="arial-loader" class="font-loader">
                   <summary>端末の Arial Bold を読み込む</summary>
                   <button id="arial-local" class="secondary" type="button" hidden>端末の Arial Bold を使う</button>
                   <label class="font-file">Arial Bold ファイル<input id="arial-file" type="file" accept=".ttf,.otf"></label>
                   <p id="arial-error" class="feedback" role="status"></p>
                 </details>
+              </div>
+            </details>
+            <details class="property-details">
+              <summary>文字サイズの既定値</summary>
+              <div class="property-detail-body">
                 <div class="text-preset-controls">
                   <label>設計速度別の文字サイズ<select id="text-size-preset" aria-describedby="text-size-example"><option value="" disabled>プリセットを選択</option></select></label>
                   <p id="text-size-example" role="status"></p>
@@ -543,13 +551,6 @@
                 <label id="badge-subtitle-label">英語表記<input id="badge-subtitle" type="text" autocomplete="off"></label>
               </div>
               <label id="distance-field">距離表示<input id="distance" type="text" autocomplete="off"></label>
-              <label id="distance-digit-style-field" hidden>距離の数字の書体
-                <select id="distance-digit-style">
-                  <option value="">自動</option>
-                  <option value="thin">細字（距離表示用）</option>
-                  <option value="latin">英数字の書体に合わせる</option>
-                </select>
-              </label>
               <div id="route-fields" class="field-grid">
                 <label>路線種別
                   <select id="route">
@@ -581,6 +582,37 @@
                 <label>連動する道路線<select id="bridge-road"></select></label>
                 <label>橋の長さ<span class="unit"><input id="bridge-length" type="number" step="0.1" inputmode="decimal"><span>mm</span></span></label>
                 <label>中央の道路幅<span class="unit"><input id="bridge-width" type="number" step="0.1" inputmode="decimal"><span>mm</span></span></label>
+              </div>
+              <div class="item-fonts" role="group" aria-label="書体">
+                <div class="font-heading">
+                  <strong>書体</strong>
+                  <button type="button" id="open-board-fonts" aria-controls="board-fonts">板面の書体・追加</button>
+                </div>
+                <label id="place-latin-field" hidden>
+                  <span>地名の英数字<small id="place-font-source"></small></span>
+                  <select id="place-latin"><option value="">ローマ字と連動</option></select>
+                </label>
+                <label id="item-latin-font-field" hidden>
+                  <span><span id="item-font-label">英数字</span><small id="item-font-source"></small></span>
+                  <select id="item-latin-font"><option value="">板面と連動</option></select>
+                </label>
+                <label id="item-language-field" hidden>言語・字形
+                  <select id="item-language">
+                    <option value="">自動（日本語優先）</option>
+                    <option value="ja">日本語</option>
+                    <option value="ko">韓国語</option>
+                    <option value="zh-Hans">中国語（簡体字）</option>
+                    <option value="zh-Hant">中国語（繁体字）</option>
+                    <option value="ru">キリル文字</option>
+                  </select>
+                </label>
+                <label id="distance-digit-style-field" hidden>数字の上書き
+                  <select id="distance-digit-style">
+                    <option value="">自動</option>
+                    <option value="thin">距離用の細字</option>
+                    <option value="latin">英数字に合わせる</option>
+                  </select>
+                </label>
               </div>
               <label id="size-control" class="size-control"><span id="size-label">大きさ</span>
                 <span class="unit"><input id="item-size" type="number" step="1" inputmode="numeric"><span>%</span></span>
@@ -635,22 +667,7 @@
                   <label>外枠までの間隔<span class="unit"><input id="text-box-outer-gap" type="number" min="0" step="any" inputmode="decimal"><span>mm</span></span></label>
                 </div>
               </details>
-              <details class="property-details typography-details">
-                <summary>書体・字間・行間</summary>
-                <div class="property-detail-body field-grid">
-                  <label id="item-latin-font-field" hidden>この項目の英数字の書体
-                    <select id="item-latin-font"><option value="">既定書体を使う</option></select>
-                  </label>
-                  <label id="item-language-field" hidden>この項目の字形
-                    <select id="item-language">
-                      <option value="">自動（日本語優先）</option>
-                      <option value="ja">日本語</option>
-                      <option value="ko">韓国語</option>
-                      <option value="zh-Hans">中国語（簡体字）</option>
-                      <option value="zh-Hant">中国語（繁体字）</option>
-                      <option value="ru">キリル文字</option>
-                    </select>
-                  </label>
+              <div class="type-options">
                   <label id="letter-spacing-field"><span class="type-property-label" data-icon="letterSpacing">日本語の字間</span>
                     <span class="unit"><input id="letter-spacing" type="number" min="-100" max="400" step="1" placeholder="自動"><span>mm</span></span>
                   </label>
@@ -664,8 +681,7 @@
                     <span class="unit"><input id="roman-width" type="number" min="25" max="200" step="1" inputmode="numeric" placeholder="自動" title="空欄にすると自動で幅を調整します"><span>%</span></span>
                     <span id="roman-fit-hint" class="feedback" hidden>日本語の行幅に合わせて表示中</span>
                   </label>
-                </div>
-              </details>
+              </div>
               <details id="text-markup-help" class="font-loader" hidden>
                 <summary>タグで文字の太さ・サイズ・字間・位置を調整</summary>
                 <p>変えたい文字をタグで囲み、数値を調整してください。</p>

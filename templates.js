@@ -583,43 +583,106 @@ const legacyDimensionBox = (id, x, y, boxWidth, boxHeight, extra = {}) => ({
   boxPaddingX: 0, boxPaddingY: 0, boxBorderWidth: 10, boxFillMode: "transparent", ...extra,
 });
 
-// Approximate proportions from the Route 23 approach to Mie-Kawagoe IC.
-// The two rows share an edge. Each legend and each number remains editable.
-const motorwayGreen = expresswayPanel.color;
-const whitePanel = "#ffffff";
-function interchangeBox(id, place, x, y, width, height, size, fill, ink) {
-  return legacyDimensionBox(id, x, y, width * 100 / size, height * 100 / size, {
-    place, size,
-    boxAutoFit: false, boxFillMode: fill ? "custom" : "transparent", boxTextColor: ink,
-    ...(fill && { boxFillColor: fill }), boxBorderWidth: 0, boxOuterWidth: 0,
-  });
+// Use the B-45 frame section and road tools. The cell positions come from
+// the photographed approach, see template-sources.md.
+function interchangeRow(id, number, place, subtitle, top, isRoute) {
+  const green = expresswayPanel.color;
+  const ink = isRoute ? green : "#ffffff";
+  const fill = isRoute ? "#ffffff" : green;
+  return {
+    id, kind: "expressway", x: 3390, y: top + 390, size: 200,
+    badgeWidth: 870, badgeHeight: 260, badgeBackground: fill, badgeRole: isRoute ? "route" : "ic",
+    place, roman: number, subtitle,
+    badgeParts: {
+      code: { x: -245, y: 0, size: 75, boxWidth: isRoute ? 355 : 295, boxHeight: 160,
+        boxAutoFit: false, boxFillMode: "custom", boxFillColor: ink, boxTextColor: fill, boxBorderWidth: 0 },
+      name: { x: 162, y: -35, size: 63, boxTextColor: ink, spacing: isRoute ? 14 : 39 },
+      subtitle: { x: 162, y: 49, size: isRoute ? 65 : 78, boxTextColor: ink },
+    },
+  };
 }
+
+export const interchangeRows = [
+  interchangeRow("highway", "E1A", "伊勢湾岸道", "ISEWANGAN EXP", 820, true),
+  interchangeRow("ic", "15", "みえ川越", "Mie-Kawagoe", 1340, false),
+];
+
 templates["drawing-mie-kawagoe"] = {
+  archived: true, // Preserve the original geometry for saved projects.
   code: "108-A", name: "高速道路名とIC名の併記", description: "みえ川越IC・写真からの推定寸法",
-  width: 4200, height: 3000,
+  layoutReference: "mie-kawagoe-b45", referencePage: 116,
+  width: 4400, height: 3000, drawingWidth: 4400, drawingHeight: 3000,
+  innerFrame: [["M",35,15],["L",4365,15],["C",4376,15,4385,24,4385,35],
+    ["L",4385,2965],["C",4385,2976,4376,2985,4365,2985],["L",35,2985],
+    ["C",24,2985,15,2976,15,2965],["L",15,35],["C",15,24,24,15,35,15],["Z"]],
   ...fixedLayout([
-    signLabel("nagoya", "名古屋", 1390, 225, 138),
-    signLabel("nagoya-en", "Nagoya", 1390, 455, 69),
-    signLabel("kuwana", "桑名", 2590, 225, 138, { spacing: 70 }),
-    signLabel("kuwana-en", "Kuwana", 2590, 455, 69),
-    signLabel("route-title", "国道1号", 890, 1570, 150),
-    signLabel("route-title-en", "Route", 530, 1840, 76),
-    signLabel("distance-main", "200m", 1970, 2730, 158),
-    { id: "route-national", kind: "route", route: "national", number: "23", x: 1970, y: 1240,
-      size: 100, autoSize: true, figureScale: 345 / nationalVisibleHeight },
-    interchangeBox("highway-panel", "", 3100, 1110, 1720, 540, 100, whitePanel, motorwayGreen),
-    { ...interchangeBox("ic-panel", "", 3100, 1630, 1720, 500, 100, motorwayGreen, whitePanel),
-      boxBorderWidth: 10, boxBorderColor: whitePanel },
-    interchangeBox("highway-code", "E1A", 2650, 1110, 570, 250, 104, motorwayGreen, whitePanel),
-    interchangeBox("ic-number", "15", 2620, 1630, 490, 250, 106, whitePanel, motorwayGreen),
-    { ...interchangeBox("highway-name", "伊勢湾岸道", 3420, 1030, 930, 180, 96, null, motorwayGreen), spacing: 26 },
-    interchangeBox("highway-en", "ISEWANGAN EXP", 3420, 1200, 930, 125, 50, null, motorwayGreen),
-    { ...interchangeBox("ic-name", "みえ川越", 3390, 1545, 980, 180, 100, null, whitePanel), spacing: 52 },
-    interchangeBox("ic-en", "Mie-Kawagoe", 3390, 1735, 980, 130, 60, null, whitePanel),
+    drawingPlace("nagoya", "名古屋", "Nagoya", 1373, 103, 100, -30),
+    drawingPlace("kuwana", "桑名", "Kuwana", 2600, 103, 100, -30),
+    drawingPlace("route-title", "国道1号", "Route", 920, 1328, 100, -30),
+    { ...drawingLabel("distance-main", "200m", 2100, 2655, 210), distanceDigits: false },
+    { id: "route-national", kind: "route", route: "national", number: "23", x: 2100, y: 1310,
+      size: 100, autoSize: true, figureScale: 500 / nationalVisibleHeight },
+    ...interchangeRows,
   ],
-  branch("straight", [1970, 2520], [1970, 580]),
-  branch("left", [1970, 2160], [340, 2160]),
-  branch("right", [1970, 2160], [3620, 2160])),
+  arrowPart("straight", [[2100, 2492], [2100, 710]], 150, 150),
+  arrowPart("left", [[2100, 2130], [340, 2130]], 150, 150),
+  arrowPart("right", [[2100, 2130], [4020, 2130]], 150, 150)),
+  textLayouts: {
+    "text-nagoya": { ja: [[773, 103, 300, 300, 3, 450]], roman: [[923, 463, 900, 150]] },
+    "text-kuwana": { ja: [[2225, 103, 300, 300, 2, 450]], roman: [[2225, 463, 750, 150]] },
+    "text-route-title": { ja: [[170, 1328, 300, 300, 4, 400]], roman: [[170, 1688, 750, 150]] },
+    "distance-main": { ja: [[1755, 2550, 690, 210]] },
+  },
+};
+
+// The completed Mie-Kawagoe example uses the text cells and resizable frame
+// of 108の3. Keep the two rows and the English Route label independently editable.
+const mieBase = templates["drawing-advance-roadname"];
+const mieDestination = {
+  kind: "text", size: 100, y: 405, dy: -18.131384482144526, x: 865,
+  drawingTextPreset: "drawing-advance-roadname/text-first",
+  lineGap: -65.76480495114507, spacing: -23, figureScale: 0.9655620517261849,
+};
+const mieRoute = {
+  kind: "text", x: 655, y: 1315, language: "ja", widthScale: 104, japaneseWidthScale: 94,
+  drawingTextPreset: "drawing-advance-roadname/text-left", lineGap: -30, spacing: 35,
+};
+const [mieHighway, mieIC] = interchangeRows;
+const mieBadgeWidth = 662.3393226505843;
+templates["drawing-mie-kawagoe-ic"] = {
+  code: "108-A", name: "高速道路名とIC名の併記", description: "みえ川越IC・作例",
+  width: 3400, height: 2800, innerFrame: mieBase.innerFrame,
+  drawingWidth: mieBase.drawingWidth, drawingHeight: mieBase.drawingHeight,
+  layoutReference: mieBase.layoutReference, drawingPage: mieBase.drawingPage,
+  ...fixedLayout([
+    { id: "route-straight", kind: "route", x: 1500, y: 1350, dx: 117.2, dy: -10.8,
+      size: 100, figureScale: 0.8697001103270942, route: "national", number: "23", autoSize: true },
+    { ...mieDestination, id: "text-first", dx: 152.78459335920388, place: "名古屋", roman: "Nagoya" },
+    { ...mieRoute, id: "text-left", dx: 68.7, dy: 435.7, size: 100, place: "国道1号", roman: "", latinFont: "regular" },
+    { ...drawingLabel("distance", "200m", 1500, 2380, 210), dx: 143.6, dy: 221.9,
+      drawingTextPreset: "drawing-advance-roadname/distance" },
+    { ...mieDestination, id: "text-1", dx: 1199.1641888148704, place: "桑名", roman: "Kuwana" },
+    { ...mieHighway, id: "expressway-1", x: 1981, y: 732, dx: 585.8, dy: 533.5,
+      badgeWidth: mieBadgeWidth, badgeHeight: 264.465821018267, subtitle: "ISEWANGAN EXPWY",
+      badgeParts: {
+        code: { ...mieHighway.badgeParts.code, hidden: true },
+        name: { ...mieHighway.badgeParts.name, x: 0, y: -31.47602711919808, size: 92.74010374746533 },
+        subtitle: { ...mieHighway.badgeParts.subtitle, x: 17.655425338971327, y: 90.36040347351843,
+          size: 118.81110752801439, widthScale: 72 },
+      } },
+    { ...mieIC, id: "expressway-2", x: 1981, y: 1252, dx: 585.7606773494158, dy: 538,
+      badgeWidth: mieBadgeWidth, badgeParts: {
+        code: { ...mieIC.badgeParts.code, x: -190.85675275672315, y: 15.51065594310603, size: 69.31983253392458, widthScale: 99 },
+        name: { ...mieIC.badgeParts.name, x: 121.15129819122399, y: -28.846530537698982, size: 77.13818636685625, widthScale: 75 },
+        subtitle: { ...mieIC.badgeParts.subtitle, x: 122.1767328454182, y: 67.62405584283351, size: 86.06721447438825, widthScale: 98 },
+      } },
+    { ...mieRoute, id: "text-2", dx: -218.9, dy: 428.4, size: 83, place: "", roman: "Route",
+      latinFont: "bold", placeLatinFont: "bold", distanceDigitStyle: "latin" },
+  ],
+  drawingArrow("straight", [1617.2, 1578.7], [1617.2, 594.6590961856286]),
+  drawingArrow("left", [1558.6, 2138.565], [260.6, 2138.565]),
+  drawingArrow("right", [1558.6, 2138.565], [2957.0507765969875, 2138.565]),
+  drawingRoad("approach", [1617.2, 2454.7], [1617.2, 1578.7])),
 };
 
 // 106-A variants keep the route symbol and northbound arrow in their own
@@ -1149,6 +1212,8 @@ for (const [id, template] of Object.entries(templates)) {
   const layouts = template.textLayouts ?? drawingTextLayouts[template.layoutReference];
   if (!layouts) continue;
   for (const item of template.layouts.cross.items) {
+    // A reused cell retains its source metrics, including the original line gap.
+    if (item.drawingTextPreset) continue;
     const profile = layouts[item.id];
     if (!profile) continue;
     item.drawingTextPreset = `${id}/${item.id}`;

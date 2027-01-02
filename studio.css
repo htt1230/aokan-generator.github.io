@@ -525,12 +525,8 @@
 .studio .editor-pages details.position:not([open]) { padding-block: 3px; }
 .studio .property-card.item-picker { padding-block: 3px; }
 .studio .selection-empty { color: var(--muted); }
-.studio .editor-pages :is(.typography-details,.box-style-details) { border-top: 1px solid var(--line); }
-.studio #inspector :is(
-  .typography-details:not(:has(label:not([hidden]))),
-  #text-box-fields[hidden] + .box-style-details
-) { display: none; }
-.studio .typography-details :is(#item-latin-font-field,#letter-spacing-field,label:has(#line-gap)) { grid-column: 1/-1; }
+.studio .editor-pages .box-style-details { border-top: 1px solid var(--line); }
+.studio #inspector #text-box-fields[hidden] + .box-style-details { display: none; }
 .type-property-label { display: flex; align-items: center; gap: 7px; }
 .type-property-label .ui-icon {
   width: 22px; height: 22px; padding: 2px; border-radius: 4px; color: #1558c7; background: #edf4ff;
@@ -738,6 +734,31 @@
 .studio .editor-pages #color-code { font:14px monospace; letter-spacing:.02em; text-transform:uppercase }
 .studio .editor-pages #color-code:invalid { border-color:#be2637 }
 .studio .editor-pages #reset-item-text-color { height:36px; margin:0 }
+.studio .item-fonts {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:8px;
+  padding:6px 0 12px; border-block:1px solid var(--line);
+}
+.studio .item-fonts:not(:has(> label:not([hidden]))) { display:none }
+.studio .font-heading { display:flex; align-items:center; justify-content:space-between; font-size:14px }
+.studio #open-board-fonts {
+  background:none; border:0; color:var(--blue); font-size:13px; min-height:32px; padding:4px;
+}
+.studio #open-board-fonts::after { content:"›"; margin-left:6px; font-size:16px }
+.studio #open-board-fonts:hover { background:var(--tint) }
+.studio .editor-pages .item-fonts > label {
+  display:grid; align-items:center; grid-template-columns:88px minmax(0,1fr); gap:8px;
+}
+.studio .item-fonts small { display:block; margin-top:2px; font-size:11px; color:#3063a2; font-weight:500 }
+.studio :is(.item-fonts,.font-default) .long-choice > span { font-weight:500; text-wrap:balance }
+.studio .font-default { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:end }
+.studio .editor-pages .font-add {
+  position:relative; overflow:hidden; cursor:pointer; padding:0 10px; min-height:39px;
+  display:grid; place-items:center; color:var(--blue); background:var(--tint); border-radius:7px;
+}
+.studio .font-add input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer }
+.studio .font-add:focus-within { outline:2px solid #3483ed }
+.studio .font-add:has(:disabled) { opacity:.55 }
+.studio #board-fonts p { overflow-wrap:anywhere }
 .studio .editor-pages .type-options { grid-column:1/-1; display:grid; grid-template-columns:minmax(0,1fr); gap:13px }
 .studio .type-options:not(:has(label:not([hidden]))) { display:none }
 .studio .editor-pages .type-row {
@@ -785,6 +806,8 @@
   .studio .workspace :is(.tools-panel,.editor-panel) { min-width:0; overflow:hidden }
   .studio .editor-pages,.studio .palette-body { scroll-padding:12px; padding-bottom:14px }
   .studio .editor-pages :is(input,select,textarea), .studio .long-choice span { font-size:16px; min-height:42px }
+  .studio .editor-pages .font-add { min-height:42px }
+  .studio #open-board-fonts { min-height:38px }
   .studio .editor-pages input.adjust { min-height:40px; touch-action:pan-y }
   .studio .editor-pages :is(.type-reset,.route-style button,.secondary) { min-height:38px }
   .studio .editor-pages .property-details > summary { min-height:44px }

@@ -1,5 +1,5 @@
 import { isProjectLink, projectFile, projectUrl, readProjectLink } from "./project-link.js";
-import { arrowLabels, arrowPart, board, boardBlues, bridgeDefaults, customArrow, defaultArrowheadFactor, defaultBoardBlue, defaultLineGap, defaultRoadFlatMargin, directionLayoutDefaults, expresswayPanel, frames, guidanceTextHeight, guidanceTextPresets, isPlainTextFigure, junctions, landmarkArrowPart, landmarkPanelDefault, ringPoints, roundaboutDefaults, templates, textBoxDefaults, pictogramPaths } from "./templates.js";
+import { arrowLabels, arrowPart, board, boardBlues, bridgeDefaults, customArrow, defaultArrowheadFactor, defaultBoardBlue, defaultLineGap, defaultRoadFlatMargin, directionLayoutDefaults, expresswayPanel, interchangeRows, frames, guidanceTextHeight, guidanceTextPresets, isPlainTextFigure, junctions, landmarkArrowPart, landmarkPanelDefault, ringPoints, roundaboutDefaults, templates, textBoxDefaults, pictogramPaths } from "./templates.js";
 import { arrowAnchors, arrowEnds, arrowSnapGuides, boxAnchors, snapArrow } from "./arrow-snap.js";
 import { hasDistanceDigitStyle, latinFontNames, layoutKey, minFigureScale, newItem, normalizeImageCrop, normalizeNumber, normalizeSize, normalizeTextWidth, restoreEditor, sizeLimits, starterItems, storageKey, templateFor, templateJunction } from "./editor-state.js";
 import { constrain, defaultItemTextColor, drawSign, geometryFor, onBoard, ringPath, roadOverlaps, setAddressDigitFont, signLayerOrder, svgNode, usesLatinFont, warningsFor } from "./sign.js";
@@ -34,7 +34,7 @@ const controls = {
   dx: byId("offset-x"), dy: byId("offset-y"), reset: byId("reset"),
   resetLayout: byId("reset-layout"), download: byId("download"),
   fontStatus: byId("font-status"), selectionStatus: byId("selection-status"),
-  latinFont: byId("latin-font"), itemLatinFont: byId("item-latin-font"), arialLocal: byId("arial-local"),
+  latinFont: byId("latin-font"), itemLatinFont: byId("item-latin-font"), placeLatin: byId("place-latin"), arialLocal: byId("arial-local"),
   arialFile: byId("arial-file"), arialError: byId("arial-error"),
   japaneseFont: byId("japanese-font"), japaneseFontFile: byId("japanese-font-file"), japaneseFontStatus: byId("japanese-font-status"),
   distanceDigitStyle: byId("distance-digit-style"),
@@ -295,6 +295,16 @@ const currentFrame = () => frames[state.frame];
 function currentItems() {
   const key = layoutKey(state.id, state.junction);
   return state.layouts[key] ??= starterItems(currentTemplate(), undefined, { randomPlaces: true });
+}
+function originalOffset(item) {
+  const originals = templates[state.id].layouts[state.junction].items;
+  const source = originals?.find(entry => entry.id === item.id && entry.kind === item.kind &&
+    entry.x === item.x && entry.y === item.y);
+  return { dx: source?.dx ?? 0, dy: source?.dy ?? 0 };
+}
+function movedFromOriginal(item) {
+  const { dx, dy } = originalOffset(item);
+  return item.dx !== dx || item.dy !== dy;
 }
 const selectedItem = () => currentItems().find(item => item.id === state.selected);
 let font;
@@ -1098,7 +1108,7 @@ function textBoxEditor(item, writable = false) {
   const style = selectedBadgeStyle(item, writable);
   if (!style) return null;
   return { style, defaults: expresswayPanel.parts[selectedBadgePart].style,
-    scale: figureSizeScale(item) * (style.size ?? 100) / 100, background: expresswayPanel.color };
+    scale: figureSizeScale(item) * (style.size ?? 100) / 100, background: item.badgeBackground ?? expresswayPanel.color };
 }
 
 function syncTextBoxStyle({ style, defaults, scale, background }) {
@@ -1219,6 +1229,30 @@ function setEditorPage(page) {
 for (const button of editorPageButtons) button.addEventListener("click", () => setEditorPage(button.dataset.editorPage));
 setEditorPage("board");
 
+byId("open-board-fonts").addEventListener("click", () => {
+  if (smallScreen.matches) setDock("board");
+  else setEditorPage("board");
+  const details = byId("board-fonts");
+  details.open = true;
+  details.querySelector("summary").focus({ preventScroll: true });
+  details.scrollIntoView({ block: "start" });
+});
+
+// Keep the empty value for inheritance. The closed selector shows the resolved
+// face, while the menu explains which setting will be followed.
+function syncFontChoice(select, source, value, inherited, link) {
+  const option = select.options[0];
+  const face = latinFontNames[inherited] ?? localFontLabel(inherited, localLatin.get(inherited)?.name);
+  const title = `${link}（${face}）`;
+  if (option.text !== title) {
+    option.text = title;
+    option.dataset.face = face;
+  }
+  select.value = value ?? "";
+  const hint = !value ? link : value === "regular" ? "細字" : value === "bold" || value === "arial" ? "太字" : "個別指定";
+  if (source.textContent !== hint) source.textContent = hint;
+}
+
 function syncInspector() {
   normalizeSelection();
   const multiple = selectionCount() > 1;
@@ -1248,7 +1282,8 @@ function syncInspector() {
   remove.textContent = selectedBadgePart ? `${expresswayPanel.parts[selectedBadgePart].label}を削除` : "項目を削除";
   remove.disabled = deletedPart;
   byId("item-latin-font-field").hidden = deletedPart || !hasLatinFontSetting(kind);
-  controls.itemLatinFont.value = (badgePart ?? item).latinFont ?? "";
+  byId("place-latin-field").hidden = kind !== "text";
+  byId("item-font-label").textContent = kind !== "text" ? "英数字" : item.verticalPlace ? "基本の英数字" : "ローマ字";
   byId("item-language-field").hidden = !hasJapaneseSpacing(kind) && kind !== "expressway";
   byId("item-language").value = item.language ?? "";
   syncItemTextColor(item);
@@ -1286,11 +1321,17 @@ function syncInspector() {
   byId("expressway-part-fields").hidden = !badgePart;
   byId("restore-expressway-part").hidden = !deletedPart;
   const partSelect = byId("expressway-part");
+  const interchange = item.badgeRole === "ic";
+  const numberLabel = interchange ? "IC番号" : "路線番号";
+  const nameLabel = interchange ? "IC名" : "道路名";
+  controls.badgeName.closest("label").firstChild.textContent = nameLabel;
+  byId("badge-code-label").firstChild.textContent = interchange ? "IC番号" : "高速道路番号";
+  partSelect.options[0].textContent = item.badgeRole ? "外枠" : "緑の外枠";
   partSelect.value = selectedBadgePart;
   if (kind === "expressway") {
     for (const option of partSelect.options) {
       if (!option.value) continue;
-      const { label } = expresswayPanel.parts[option.value];
+      const label = { code: numberLabel, name: nameLabel, subtitle: "英語表記" }[option.value];
       option.textContent = item.badgeParts?.[option.value]?.hidden ? `${label}（削除済み）` : label;
     }
   }
@@ -1819,9 +1860,16 @@ function render() {
     : useGuide ? distanceLayoutGuide(template)
     : matchingReference ? new URL(`./assets/sign-references/${referenceName}.${template.referenceFormat ?? "png"}`, import.meta.url).href : undefined;
   byId("reference-layout").textContent = useGuide || landmarkGuide ? "文字の配置ガイドを重ねる" : "レイアウト図を重ねる";
-  const sheetUrl = state.junction !== "blank" && template.drawingPage &&
+  const page = template.referencePage ?? template.drawingPage;
+  const sheetUrl = state.junction !== "blank" && page &&
     (!template.referenceCharacterCount || matchingReference)
-    ? new URL(`./zushu_16_1-16.pdf#page=${template.drawingPage}`, import.meta.url).href : undefined;
+    ? new URL(`./zushu_16_1-16.pdf#page=${page}`, import.meta.url).href : undefined;
+  if (matchingReference && template.referencePage) {
+    byId("reference-layout").textContent = "比較図 B-45 を重ねる（交点合わせ）";
+    byId("reference-layout-sheet").textContent = "比較用の寸法図を開く（16-113）";
+  } else {
+    byId("reference-layout-sheet").textContent = "寸法入りの図面を開く";
+  }
   renderReference(template.width, template.height, overlay, layoutUrl, sheetUrl);
   syncOptions(items, template);
   renderLayers(items, template);
@@ -1840,18 +1888,28 @@ function render() {
   setOutputDisabled(fontsUnavailable || invalid.length > 0, fontsUnavailable);
   byId("save-project").disabled = false;
   const activeFont = activeLatinFont();
-  for (const select of [controls.latinFont, controls.itemLatinFont]) {
+  for (const select of [controls.latinFont, controls.itemLatinFont, controls.placeLatin]) {
     for (const option of select.options) if (option.value) {
       option.disabled = !latinFace(option.value) && !localLatin.get(option.value)?.file;
     }
   }
   controls.latinFont.disabled = !activeFont;
   controls.latinFont.value = state.latinFont;
+  if (selected && hasLatinFontSetting(selected.kind)) {
+    const part = selectedBadgeStyle(selected);
+    syncFontChoice(controls.itemLatinFont, byId("item-font-source"), (part ?? selected).latinFont,
+      (part && selected.latinFont) || state.latinFont, part ? "札全体と連動" : "板面と連動");
+    if (selected.kind === "text") {
+      syncFontChoice(controls.placeLatin, byId("place-font-source"), selected.placeLatinFont,
+        selected.latinFont ?? state.latinFont, selected.verticalPlace ? "基本と連動" : "ローマ字と連動");
+    }
+  }
   controls.itemLatinFont.disabled = !activeFont;
+  controls.placeLatin.disabled = !activeFont;
   controls.distanceDigitStyle.querySelector('[value="thin"]').disabled = !distanceFont;
-  controls.reset.disabled = !selected || (!selected.dx && !selected.dy);
+  controls.reset.disabled = !selected || !movedFromOriginal(selected);
   const transforms = state.arrowTransforms[layoutKey(state.id, state.junction)] ?? {};
-  controls.resetLayout.disabled = !items.some(({ dx, dy }) => dx || dy) && !Object.values(lengths).some(value => Number.isFinite(value) && value !== 0)
+  controls.resetLayout.disabled = !items.some(movedFromOriginal) && !Object.values(lengths).some(value => Number.isFinite(value) && value !== 0)
     && !Object.entries(transforms).some(([index, entry]) => {
       const spec = template.arrowSpecs[index];
       if (spec?.label && entry.hidden) return false;
@@ -2195,6 +2253,24 @@ for (const direction of headDirections) {
 
 function addItem(kind, [x, y], end, width) {
   const items = currentItems();
+  if (kind === "interchange" || kind === "ic") {
+    const rows = kind === "ic" ? interchangeRows.slice(1) : interchangeRows;
+    const { width, height } = currentTemplate();
+    const scale = Math.min(1, width * 0.9 / 1740, height * 0.9 / (520 * rows.length));
+    clearSelection();
+    for (const [index, row] of rows.entries()) {
+      const center = y + (index - (rows.length - 1) / 2) * 520 * scale;
+      const { id, ...style } = row;
+      const part = newItem("expressway", items, Math.round(x), Math.round(center + 130 * scale),
+        { ...style, x: Math.round(x), y: Math.round(center + 130 * scale), size: 200 * scale });
+      items.push(part);
+      selectedIds.add(part.id);
+      state.selected = part.id;
+    }
+    syncInspector();
+    refresh();
+    return;
+  }
   const properties = kind === "roadside" ? { size: 70 }
     : kind === "bridge" && width !== undefined ? { bridgeWidth: width } : {};
   const item = newItem(kind, items, Math.round(x), Math.round(y), properties);
@@ -2248,6 +2324,7 @@ for (const [id, kind, linear] of [
   ["split-road", "split"],
   ["add-text", "text"], ["add-label", "label"], ["add-textbox", "textbox"], ["add-enclosure", "enclosure"], ["add-distance", "distance"],
   ["add-route", "route"], ["add-roadname", "roadname"], ["add-expressway", "expressway"],
+  ["add-interchange", "interchange"], ["add-ic", "ic"],
   ["add-noentry", "noentry"], ["add-train", "train"], ["add-bus", "bus"], ["add-roadside-icon", "roadside"],
   ["add-tunnel-icon", "tunnel"], ["add-car-icon", "car"], ["add-radio-icon", "radio"],
   ["add-landmark-arrow", "landmark-arrow", true],
@@ -3112,13 +3189,13 @@ for (const key of ["dx", "dy"]) {
 controls.reset.addEventListener("click", () => {
   const item = selectedItem();
   if (item) {
-    Object.assign(item, { dx: 0, dy: 0 });
+    Object.assign(item, originalOffset(item));
     syncPosition();
     refresh();
   }
 });
 controls.resetLayout.addEventListener("click", () => {
-  for (const item of currentItems()) Object.assign(item, { dx: 0, dy: 0 });
+  for (const item of currentItems()) Object.assign(item, originalOffset(item));
   const key = layoutKey(state.id, state.junction);
   const template = activeArrowLayout();
   const visibility = Object.entries(state.arrowTransforms[key] ?? {}).flatMap(([index, settings]) => {
@@ -4562,7 +4639,7 @@ function syncJapaneseFonts() {
   }
   const options = [...japaneseFonts].filter(([key, entry]) => key === id || entry.face)
     .map(([key, entry]) => new Option(entry.name ?? "保存した日本語書体", String(key)));
-  controls.japaneseFont.replaceChildren(new Option("標準の日本語書体", ""), ...options);
+  controls.japaneseFont.replaceChildren(new Option("M PLUS Rounded 1c（標準）", ""), ...options);
   controls.japaneseFont.value = id ? String(id) : "";
 }
 
@@ -4639,16 +4716,23 @@ async function loadArial(getFile, errorMessage) {
 }
 
 for (const [key, name] of Object.entries(latinFontNames)) {
-  controls.latinFont.add(new Option(name, key));
-  controls.itemLatinFont.add(new Option(name, key));
+  for (const select of [controls.latinFont, controls.itemLatinFont, controls.placeLatin]) {
+    const option = new Option(`${name}（${key === "regular" ? "細字" : "太字"}）`, key);
+    option.dataset.face = name;
+    select.add(option);
+  }
 }
 const latinFile = byId("latin-font-file");
 const latinStatus = byId("latin-font-status");
 let catalogReady = false;
 
+function localFontLabel(id, name) {
+  return (name || "未登録の英数字書体") + " · " + id.slice(6, 14);
+}
+
 function showLocalFont(id, name) {
-  const label = (name || "未登録の英数字書体") + " · " + id.slice(6, 14);
-  for (const select of [controls.latinFont, controls.itemLatinFont]) {
+  const label = localFontLabel(id, name);
+  for (const select of [controls.latinFont, controls.itemLatinFont, controls.placeLatin]) {
     const option = [...select.options].find(entry => entry.value === id);
     if (!option) select.add(new Option(label, id));
     else if (option.text !== label) option.text = label;
@@ -4672,6 +4756,7 @@ function requiredLatinFonts(layers) {
   const required = new Set([state.latinFont]);
   for (const item of layers) {
     required.add(item.latinFont);
+    required.add(item.placeLatinFont);
     for (const part of Object.values(item.badgeParts ?? {})) {
       if (!part.hidden) required.add(part.latinFont);
     }
@@ -4739,6 +4824,13 @@ controls.latinFont.addEventListener("change", () => {
   const key = controls.latinFont.value;
   if (!latinFace(key) && !localLatin.has(key)) return;
   state.latinFont = key;
+  refresh();
+});
+controls.placeLatin.addEventListener("change", () => {
+  const item = selectedItem();
+  if (item?.kind !== "text") return;
+  if (controls.placeLatin.value) item.placeLatinFont = controls.placeLatin.value;
+  else delete item.placeLatinFont;
   refresh();
 });
 controls.itemLatinFont.addEventListener("change", () => {

@@ -66,7 +66,9 @@ const groups = [
   ]],
   ["symbol", "標識・マーク", [
     ["add-route", "路線番号", "12", "国道 道道"], ["add-roadname", "道路通称名", "石狩街道"],
-    ["add-expressway", "高速道路", "E5"], ["add-noentry", "進入禁止", "−", "通行禁止"],
+    ["add-expressway", "高速道路", "E5"],
+    ["add-interchange", "高速道路名＋IC名", "E1A", "高速道路番号 IC番号 インターチェンジ 併記"],
+    ["add-ic", "IC名", "15", "インターチェンジ 出口番号"], ["add-noentry", "進入禁止", "−", "通行禁止"],
     ["add-from-catalog", "PDF標識", "book", "一覧"],
     ["add-image", "画像を貼り付け", "image", "写真 画像取り込み PNG JPEG WebP SVG"],
   ]],
