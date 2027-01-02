@@ -583,6 +583,45 @@ const legacyDimensionBox = (id, x, y, boxWidth, boxHeight, extra = {}) => ({
   boxPaddingX: 0, boxPaddingY: 0, boxBorderWidth: 10, boxFillMode: "transparent", ...extra,
 });
 
+// Approximate proportions from the Route 23 approach to Mie-Kawagoe IC.
+// The two rows share an edge. Each legend and each number remains editable.
+const motorwayGreen = expresswayPanel.color;
+const whitePanel = "#ffffff";
+function interchangeBox(id, place, x, y, width, height, size, fill, ink) {
+  return legacyDimensionBox(id, x, y, width * 100 / size, height * 100 / size, {
+    place, size,
+    boxAutoFit: false, boxFillMode: fill ? "custom" : "transparent", boxTextColor: ink,
+    ...(fill && { boxFillColor: fill }), boxBorderWidth: 0, boxOuterWidth: 0,
+  });
+}
+templates["drawing-mie-kawagoe"] = {
+  code: "108-A", name: "高速道路名とIC名の併記", description: "みえ川越IC・写真からの推定寸法",
+  width: 4200, height: 3000,
+  ...fixedLayout([
+    signLabel("nagoya", "名古屋", 1390, 225, 138),
+    signLabel("nagoya-en", "Nagoya", 1390, 455, 69),
+    signLabel("kuwana", "桑名", 2590, 225, 138, { spacing: 70 }),
+    signLabel("kuwana-en", "Kuwana", 2590, 455, 69),
+    signLabel("route-title", "国道1号", 890, 1570, 150),
+    signLabel("route-title-en", "Route", 530, 1840, 76),
+    signLabel("distance-main", "200m", 1970, 2730, 158),
+    { id: "route-national", kind: "route", route: "national", number: "23", x: 1970, y: 1240,
+      size: 100, autoSize: true, figureScale: 345 / nationalVisibleHeight },
+    interchangeBox("highway-panel", "", 3100, 1110, 1720, 540, 100, whitePanel, motorwayGreen),
+    { ...interchangeBox("ic-panel", "", 3100, 1630, 1720, 500, 100, motorwayGreen, whitePanel),
+      boxBorderWidth: 10, boxBorderColor: whitePanel },
+    interchangeBox("highway-code", "E1A", 2650, 1110, 570, 250, 104, motorwayGreen, whitePanel),
+    interchangeBox("ic-number", "15", 2620, 1630, 490, 250, 106, whitePanel, motorwayGreen),
+    { ...interchangeBox("highway-name", "伊勢湾岸道", 3420, 1030, 930, 180, 96, null, motorwayGreen), spacing: 26 },
+    interchangeBox("highway-en", "ISEWANGAN EXP", 3420, 1200, 930, 125, 50, null, motorwayGreen),
+    { ...interchangeBox("ic-name", "みえ川越", 3390, 1545, 980, 180, 100, null, whitePanel), spacing: 52 },
+    interchangeBox("ic-en", "Mie-Kawagoe", 3390, 1735, 980, 130, 60, null, whitePanel),
+  ],
+  branch("straight", [1970, 2520], [1970, 580]),
+  branch("left", [1970, 2160], [340, 2160]),
+  branch("right", [1970, 2160], [3620, 2160])),
+};
+
 // 106-A variants keep the route symbol and northbound arrow in their own
 // column. The destinations and distances are laid out as evenly spaced rows.
 for (const [rows, width, height] of [
