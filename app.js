@@ -1,4 +1,4 @@
-import { projectFile, projectUrl, readProjectLink } from "./project-link.js";
+import { isProjectLink, projectFile, projectUrl, readProjectLink } from "./project-link.js";
 import { arrowLabels, arrowPart, board, boardBlues, bridgeDefaults, customArrow, defaultArrowheadFactor, defaultBoardBlue, defaultLineGap, defaultRoadFlatMargin, directionLayoutDefaults, expresswayPanel, frames, guidanceTextHeight, guidanceTextPresets, isPlainTextFigure, junctions, landmarkArrowPart, landmarkPanelDefault, ringPoints, roundaboutDefaults, templates, textBoxDefaults, pictogramPaths } from "./templates.js";
 import { arrowAnchors, arrowEnds, arrowSnapGuides, boxAnchors, snapArrow } from "./arrow-snap.js";
 import { hasDistanceDigitStyle, latinFontNames, layoutKey, minFigureScale, newItem, normalizeImageCrop, normalizeNumber, normalizeSize, normalizeTextWidth, restoreEditor, sizeLimits, starterItems, storageKey, templateFor, templateJunction } from "./editor-state.js";
@@ -12,7 +12,7 @@ import { isLocalLatin, listLatinFonts, loadLatinFont, registerLatinFont } from "
 import { languageFontStatus, onLanguageFontChange } from "./multilingual.js";
 import { contourPath, drawContours } from "./standard-contours.js";
 import { setupSignCatalog } from "./sign-catalog.js";
-import { createShareImage, downloadFile, setupSignOutput } from "./sign-output.js";
+import { buildSteelBack, createShareImage, downloadFile, lightSteelBack, setupSignOutput } from "./sign-output.js";
 import { searchKey, setupLibrary } from "./studio.js";
 import { readBoardImage } from "./image-import.js";
 
@@ -497,8 +497,10 @@ function filterProjects() {
 byId("saved-search").addEventListener("input", filterProjects);
 
 let projectPreviewCache = new WeakMap();
+let sharedEntry;
 function refreshFontPreviews() {
   projectPreviewCache = new WeakMap();
+  if (sharedEntry) renderSharedPreview();
   if (!workspace.hidden) render();
   else if (!byId("saved-project-panel").hidden) renderSavedProjectPreviews();
 }
@@ -507,16 +509,21 @@ onLanguageFontChange(refreshFontPreviews);
 function projectPreview(entry, index) {
   let preview = projectPreviewCache.get(entry);
   if (!preview) {
-    const previousState = structuredClone(state);
+    const previousState = { ...state };
     try {
       for (const key of Object.keys(state)) delete state[key];
-      Object.assign(state, restoreEditor(entry.document));
+      Object.assign(state, entry === sharedEntry ? entry.document : restoreEditor(entry.document));
       const template = currentTemplate();
       const items = currentItems();
-      localLatinStatus(items.filter(item => !item.hidden));
+      const localStatus = localLatinStatus(items.filter(item => !item.hidden));
       const sources = items.some(item => item.kind === "bridge") ? bridgeSources(template) : [];
       const elements = Object.fromEntries(items.map(item =>
         [item.id, itemGeometry(item, linkedBridgeSpan(item, sources))]));
+      if (entry === sharedEntry) {
+        const missing = items.some(item => !item.hidden && elements[item.id].unsupported.length);
+        byId("shared-status").textContent = localStatus || (missing
+          ? languageFontStatus() || "一部の文字を表示できません。編集画面で書体を確認してください。" : "");
+      }
       const joined = previewRoadJoin(template);
       const artwork = drawSign(joined ?? template, items, elements, currentFrame(), `saved-${index}-`);
       preview = svgNode("svg", {
@@ -4879,17 +4886,81 @@ export function enableTouchView() {
   });
 }
 
+const sharedDialog = byId("shared-preview");
+const sharedScene = byId("shared-scene");
+function renderSharedPreview() {
+  const svg = projectPreview(sharedEntry, "shared");
+  const { width, height } = svg.viewBox.baseVal;
+  byId("shared-art").replaceChildren(svg);
+  byId("shared-plate").style.setProperty("--ratio", width / height);
+  const rear = byId("shared-rear");
+  if (!rear.childElementCount) {
+    const mask = document.createElement("canvas");
+    const scale = 540 / Math.max(width, height);
+    mask.width = Math.max(1, Math.round(width * scale));
+    mask.height = Math.max(1, Math.round(height * scale));
+    mask.getContext("2d").fillRect(0, 0, mask.width, mask.height);
+    const plate = { ...templates[sharedEntry.document.id], width, height };
+    lightSteelBack(buildSteelBack(rear, mask, plate), 8, 180, true, 0.28);
+  }
+  sharedScene.disabled = false;
+  byId("shared-edit").disabled = false;
+}
+
+sharedScene.addEventListener("click", () => {
+  const paused = sharedScene.classList.toggle("paused");
+  sharedScene.setAttribute("aria-label", paused ? "回転を再開" : "回転を一時停止");
+});
+
+function leaveSharedPreview() {
+  sharedEntry = undefined;
+  sharedDialog.close();
+  byId("shared-art").replaceChildren();
+  byId("shared-rear").replaceChildren();
+}
+
+function startFromPreview(edit) {
+  const next = sharedEntry?.document;
+  leaveSharedPreview();
+  window.history.replaceState(window.history.state, "", location.pathname + location.search);
+  if (edit && next) {
+    openProject(next);
+    return;
+  }
+  showEditor(false);
+  selectProjectTab(projectTabs[0]);
+  byId("start-title").scrollIntoView({ block: "start", behavior: "instant" });
+}
+byId("shared-edit").addEventListener("click", () => startFromPreview(true));
+byId("shared-new").addEventListener("click", () => startFromPreview(false));
+sharedDialog.addEventListener("cancel", event => {
+  event.preventDefault();
+  startFromPreview(false);
+});
+
 async function openSharedProject() {
   const hash = location.hash;
+  if (sharedDialog.open) leaveSharedPreview();
+  if (!isProjectLink(hash)) return;
+  byId("shared-title-name").textContent = "";
+  byId("shared-status").textContent = "看板を読み込んでいます…";
+  byId("shared-edit").disabled = sharedScene.disabled = true;
+  sharedScene.classList.remove("paused");
+  sharedScene.setAttribute("aria-label", "回転を一時停止");
+  sharedDialog.showModal();
   try {
-    const saved = await readProjectLink(hash);
+    const [saved] = await Promise.all([readProjectLink(hash), ensureEditorFonts()]);
     if (!saved || location.hash !== hash) return;
     if (!Object.hasOwn(templates, saved.id)) throw new Error("Unknown template");
     // A shared copy must never replace an existing named project or load a local font by ID.
     delete saved.projectId;
     delete saved.japaneseFont;
-    openProject(restoreEditor(saved));
+    sharedEntry = { document: restoreEditor(saved) };
+    byId("shared-title-name").textContent = "「" + projectTitle(sharedEntry.document) + "」";
+    renderSharedPreview();
   } catch (error) {
+    if (location.hash !== hash) return;
+    leaveSharedPreview();
     byId("start-status").textContent = "共有リンクを読み込めませんでした。URLが最後まで含まれているか確認してください。";
   }
 }

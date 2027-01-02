@@ -93,6 +93,23 @@
       </div>
     </div>
   </header>
+  <dialog id="shared-preview" aria-labelledby="shared-title" autofocus>
+    <div class="shared-layout">
+      <img class="shared-brand" src="./assets/aokan-wordmark.svg" alt="道路看板工房">
+      <h2 id="shared-title">この人は<strong id="shared-title-name"></strong>を作成しました！</h2>
+      <button type="button" id="shared-scene" aria-label="回転を一時停止" disabled>
+        <span id="shared-plate">
+          <span id="shared-art" class="showcase-art"></span>
+          <span id="shared-rear" class="showcase-back"></span>
+        </span>
+      </button>
+      <div class="shared-controls">
+        <p role="status" id="shared-status"></p>
+        <button id="shared-edit" type="button" disabled>この看板を編集</button>
+        <button id="shared-new" type="button">新規作成</button>
+      </div>
+    </div>
+  </dialog>
   <main id="start-screen" class="start-screen" aria-labelledby="start-title">
     <section id="showcase" class="showcase" aria-labelledby="showcase-title">
       <div class="showcase-copy">
