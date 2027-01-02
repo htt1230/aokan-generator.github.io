@@ -233,7 +233,11 @@
     </div>
     </div>
     <section id="saved-project-panel" role="tabpanel" aria-labelledby="saved-project-tab" hidden>
-      <div class="project-actions"><button id="resume-project" class="secondary" type="button" hidden>前回の続き</button></div>
+      <div class="project-actions">
+        <button id="resume-project" class="secondary" type="button" hidden>前回の続き</button>
+        <button id="import-project" class="secondary" type="button">JSONを開く</button>
+        <input id="project-file" type="file" accept=".json,application/json" hidden>
+      </div>
       <p id="no-saved-projects">保存済みの作品はありません。編集画面の「作品を保存」から保存できます。</p>
       <p id="no-matching-projects" role="status" hidden>一致する作品がありません。作品名か標識番号を変えてください。</p>
       <div id="past-project-list" class="project-list"></div>
@@ -421,6 +425,10 @@
                 </label>
                 <p id="japanese-font-status" class="feedback" role="status"></p>
                 <label>英数字の既定書体<select id="latin-font"></select></label>
+                <label class="font-file">英数字フォントファイル（TTF・OTF）
+                  <input id="latin-font-file" type="file" accept=".ttf,.otf">
+                </label>
+                <p id="latin-font-status" class="feedback" role="status"></p>
                 <details id="arial-loader" class="font-loader">
                   <summary>端末の Arial Bold を読み込む</summary>
                   <button id="arial-local" class="secondary" type="button" hidden>端末の Arial Bold を使う</button>

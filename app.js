@@ -8,6 +8,7 @@ import { arcRoadOutline, arcRoadPart, cornerRoadPart, curvedRoadPath, defaultRoa
 import { setupReferenceImage } from "./reference-image.js";
 import { applyHelveticaSvg } from "./helvetica-font.js";
 import { readJapaneseFontFile, saveJapaneseFontFile } from "./japanese-font.js";
+import { isLocalLatin, listLatinFonts, loadLatinFont, registerLatinFont } from "./latin-font.js";
 import { languageFontStatus, onLanguageFontChange } from "./multilingual.js";
 import { contourPath, drawContours } from "./standard-contours.js";
 import { setupSignCatalog } from "./sign-catalog.js";
@@ -303,7 +304,8 @@ const japaneseFont = () => japaneseFonts.get(state.japaneseFont)?.face ?? font;
 const bundledLatin = {};
 let arial;
 let fontsLoading = true;
-const latinFace = key => (key === "arial" ? arial : null) ?? bundledLatin[key];
+const localLatin = new Map();
+const latinFace = key => localLatin.get(key)?.face ?? (key === "arial" ? arial : null) ?? bundledLatin[key];
 const activeLatinFont = () => latinFace(state.latinFont) ? state.latinFont : Object.keys(latinFontNames).find(latinFace);
 const latinFont = () => latinFace(activeLatinFont());
 const itemGeometry = (item, linkedLength, japanese = japaneseFont()) =>
@@ -511,6 +513,7 @@ function projectPreview(entry, index) {
       Object.assign(state, restoreEditor(entry.document));
       const template = currentTemplate();
       const items = currentItems();
+      localLatinStatus(items.filter(item => !item.hidden));
       const sources = items.some(item => item.kind === "bridge") ? bridgeSources(template) : [];
       const elements = Object.fromEntries(items.map(item =>
         [item.id, itemGeometry(item, linkedBridgeSpan(item, sources))]));
@@ -827,6 +830,26 @@ byId("start-choices").addEventListener("click", event => {
 });
 byId("open-start").addEventListener("click", () => showEditor(false));
 byId("resume-project").addEventListener("click", () => { if (canResume) showEditor(true); });
+const projectInput = byId("project-file");
+byId("import-project").addEventListener("click", () => projectInput.click());
+projectInput.addEventListener("change", async () => {
+  const file = projectInput.files[0];
+  if (!file) return;
+  projectInput.value = "";
+  try {
+    const project = JSON.parse(await file.text());
+    const saved = project?.document;
+    if (project?.format !== "aokan-generator-project" || project.version !== 1 ||
+        !Object.hasOwn(templates, saved?.id) || !saved.layouts || typeof saved.layouts !== "object") {
+      throw new Error("Invalid project");
+    }
+    const next = restoreEditor(saved);
+    delete next.projectId;
+    openProject(next);
+  } catch {
+    byId("start-status").textContent = "作品を開けませんでした。道路看板工房から書き出したJSONを選んでください。";
+  }
+});
 byId("past-project-list").addEventListener("click", event => {
   const index = Number(event.target.closest("[data-project]")?.dataset.project);
   if (pastProjects[index]) openProject(restoreEditor(pastProjects[index].document), index);
@@ -1627,6 +1650,7 @@ function render() {
   elements = Object.fromEntries(items.map(item => [item.id, itemGeometry(item, linkedBridgeSpan(item, sources))]));
   const layers = items.filter(item => !item.hidden);
   const loadingStatus = languageFontStatus();
+  const localStatus = localLatinStatus(layers);
   artwork = drawSign(template, items, elements, frame);
   const joined = previewRoadJoin(template);
   svg.setAttribute("viewBox", `0 0 ${template.width} ${template.height}`);
@@ -1805,15 +1829,17 @@ function render() {
   const missingLatin = !latinFace(state.latinFont) && usesLatinFont(layers);
   const missingChars = [...new Set(invalid.flatMap(item => elements[item.id].unsupported))];
   const languageStatus = missingChars.length ? loadingStatus : "";
-  const fontsUnavailable = Boolean(missingJapanese || missingLatin || languageStatus || missingChars.length);
+  const fontsUnavailable = Boolean(missingJapanese || missingLatin || localStatus || languageStatus || missingChars.length);
   setOutputDisabled(fontsUnavailable || invalid.length > 0, fontsUnavailable);
   byId("save-project").disabled = false;
   const activeFont = activeLatinFont();
   for (const select of [controls.latinFont, controls.itemLatinFont]) {
-    for (const option of select.options) if (option.value) option.disabled = !latinFace(option.value);
+    for (const option of select.options) if (option.value) {
+      option.disabled = !latinFace(option.value) && !localLatin.get(option.value)?.file;
+    }
   }
   controls.latinFont.disabled = !activeFont;
-  controls.latinFont.value = activeFont ?? state.latinFont;
+  controls.latinFont.value = state.latinFont;
   controls.itemLatinFont.disabled = !activeFont;
   controls.distanceDigitStyle.querySelector('[value="thin"]').disabled = !distanceFont;
   controls.reset.disabled = !selected || (!selected.dx && !selected.dy);
@@ -1828,8 +1854,8 @@ function render() {
     });
   const visibleElements = Object.fromEntries(layers.map(item => [item.id, elements[item.id]]));
   controls.selectionStatus.textContent = selected && japaneseFont() && selectionCount() <= 1 ? warningsFor(selected.id, template, visibleElements, frame) : "";
-  if (languageStatus) {
-    controls.fontStatus.textContent = languageStatus;
+  if (localStatus || languageStatus) {
+    controls.fontStatus.textContent = localStatus || languageStatus;
   } else if (state.japaneseFont && !importedJapanese?.face) {
     controls.fontStatus.textContent = importedJapanese?.failed
       ? "保存した日本語書体を読み込めませんでした。板面の書体設定で読み込み直すか、標準の書体を選んでください。"
@@ -4609,6 +4635,92 @@ for (const [key, name] of Object.entries(latinFontNames)) {
   controls.latinFont.add(new Option(name, key));
   controls.itemLatinFont.add(new Option(name, key));
 }
+const latinFile = byId("latin-font-file");
+const latinStatus = byId("latin-font-status");
+let catalogReady = false;
+
+function showLocalFont(id, name) {
+  const label = (name || "未登録の英数字書体") + " · " + id.slice(6, 14);
+  for (const select of [controls.latinFont, controls.itemLatinFont]) {
+    const option = [...select.options].find(entry => entry.value === id);
+    if (!option) select.add(new Option(label, id));
+    else if (option.text !== label) option.text = label;
+  }
+}
+
+// Restore the list without parsing every installed font on startup.
+listLatinFonts().then(records => {
+  for (const record of records) {
+    if (!localLatin.has(record.id)) localLatin.set(record.id, record);
+    showLocalFont(record.id, record.name);
+  }
+}).catch(() => {
+  latinStatus.textContent = "このブラウザーで追加書体を読み込めませんでした。";
+}).finally(() => {
+  catalogReady = true;
+  refreshFontPreviews();
+});
+
+function requiredLatinFonts(layers) {
+  const required = new Set([state.latinFont]);
+  for (const item of layers) {
+    required.add(item.latinFont);
+    for (const part of Object.values(item.badgeParts ?? {})) {
+      if (!part.hidden) required.add(part.latinFont);
+    }
+  }
+  return [...required].filter(isLocalLatin);
+}
+
+function localLatinStatus(layers) {
+  let status = "";
+  const missing = [];
+  for (const id of requiredLatinFonts(layers)) {
+    const record = localLatin.get(id);
+    if (record?.face) continue;
+    if (!record) showLocalFont(id);
+    if ((!record && catalogReady) || record?.failed) {
+      missing.push(id.slice(6, 14));
+      continue;
+    }
+    if (record && !record.loading) {
+      record.loading = true;
+      loadLatinFont(record).then(face => { record.face = face; })
+        .catch(() => { record.failed = true; }).finally(refreshFontPreviews);
+    }
+    status = "英数字の書体を読み込んでいます。";
+  }
+  if (!missing.length) return status;
+  return "英数字書体（" + missing.join("、") + "）がありません。板面の書体設定で同じファイルを追加するか、別の書体を選んでください。";
+}
+
+latinFile.addEventListener("change", async () => {
+  const file = latinFile.files[0];
+  if (!file) return;
+  const layouts = state.layouts;
+  latinFile.disabled = true;
+  latinStatus.textContent = "英数字の書体を読み込んでいます。";
+  try {
+    const record = await registerLatinFont(file);
+    const restoring = !localLatin.get(record.id)?.face && requiredLatinFonts(currentItems()).includes(record.id);
+    localLatin.set(record.id, record);
+    showLocalFont(record.id, record.name);
+    latinStatus.textContent = record.name + " を登録しました。";
+    if (state.layouts === layouts) {
+      if (!restoring) state.latinFont = record.id;
+      refresh();
+    }
+  } catch (error) {
+    if (error.message?.startsWith("不足している英数字")) latinStatus.textContent = error.message;
+    else latinStatus.textContent = error instanceof DOMException
+      ? "英数字書体をブラウザーに保存できませんでした。"
+      : "英大文字・小文字と数字を含む正常なTTFまたはOTFを選んでください。";
+  } finally {
+    latinFile.value = "";
+    latinFile.disabled = false;
+  }
+});
+
 byId("item-language").addEventListener("change", event => {
   const item = selectedItem();
   if (!item) return;
@@ -4618,14 +4730,14 @@ byId("item-language").addEventListener("change", event => {
 });
 controls.latinFont.addEventListener("change", () => {
   const key = controls.latinFont.value;
-  if (!latinFace(key)) return;
+  if (!latinFace(key) && !localLatin.has(key)) return;
   state.latinFont = key;
   refresh();
 });
 controls.itemLatinFont.addEventListener("change", () => {
   const item = selectedItem();
   const key = controls.itemLatinFont.value;
-  if (!item || !hasLatinFontSetting(item.kind) || (key && !latinFace(key))) return;
+  if (!item || !hasLatinFontSetting(item.kind) || (key && !latinFace(key) && !localLatin.has(key))) return;
   if (selectedBadgePart && !selectedBadgeStyle(item)) return;
   const style = selectedBadgeStyle(item, true) ?? item;
   if (key) style.latinFont = key;
