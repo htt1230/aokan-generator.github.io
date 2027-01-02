@@ -58,6 +58,7 @@ function readItem(value) {
     size: normalizeSize(kind, value.size), hidden: value.hidden === true };
   if (typeof value.textColor === "string" && /^#[0-9a-f]{6}$/i.test(value.textColor)) item.textColor = value.textColor.toLowerCase();
   if (has(latinFontNames, value.latinFont)) item.latinFont = value.latinFont;
+  if (["ja", "ko", "zh-Hans", "zh-Hant", "ru"].includes(value.language)) item.language = value.language;
   if (hasDistanceDigitStyle(kind) && ["thin", "latin"].includes(value.distanceDigitStyle)) {
     item.distanceDigitStyle = value.distanceDigitStyle;
   }

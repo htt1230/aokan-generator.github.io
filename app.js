@@ -8,6 +8,7 @@ import { arcRoadOutline, arcRoadPart, cornerRoadPart, curvedRoadPath, defaultRoa
 import { setupReferenceImage } from "./reference-image.js";
 import { applyHelveticaSvg } from "./helvetica-font.js";
 import { readJapaneseFontFile, saveJapaneseFontFile } from "./japanese-font.js";
+import { languageFontStatus, onLanguageFontChange } from "./multilingual.js";
 import { contourPath, drawContours } from "./standard-contours.js";
 import { setupSignCatalog } from "./sign-catalog.js";
 import { createShareImage, downloadFile, setupSignOutput } from "./sign-output.js";
@@ -493,7 +494,13 @@ function filterProjects() {
 }
 byId("saved-search").addEventListener("input", filterProjects);
 
-const projectPreviewCache = new WeakMap();
+let projectPreviewCache = new WeakMap();
+function refreshFontPreviews() {
+  projectPreviewCache = new WeakMap();
+  if (!workspace.hidden) render();
+  else if (!byId("saved-project-panel").hidden) renderSavedProjectPreviews();
+}
+onLanguageFontChange(refreshFontPreviews);
 
 function projectPreview(entry, index) {
   let preview = projectPreviewCache.get(entry);
@@ -1212,6 +1219,8 @@ function syncInspector() {
   remove.disabled = deletedPart;
   byId("item-latin-font-field").hidden = deletedPart || !hasLatinFontSetting(kind);
   controls.itemLatinFont.value = (badgePart ?? item).latinFont ?? "";
+  byId("item-language-field").hidden = !hasJapaneseSpacing(kind) && kind !== "expressway";
+  byId("item-language").value = item.language ?? "";
   syncItemTextColor(item);
   syncImageCrop(item);
   byId("item-title").textContent = kindLabel[kind];
@@ -1617,6 +1626,7 @@ function render() {
   const sources = items.some(item => item.kind === "bridge") ? bridgeSources(template) : [];
   elements = Object.fromEntries(items.map(item => [item.id, itemGeometry(item, linkedBridgeSpan(item, sources))]));
   const layers = items.filter(item => !item.hidden);
+  const loadingStatus = languageFontStatus();
   artwork = drawSign(template, items, elements, frame);
   const joined = previewRoadJoin(template);
   svg.setAttribute("viewBox", `0 0 ${template.width} ${template.height}`);
@@ -1792,8 +1802,11 @@ function render() {
   });
   const importedJapanese = japaneseFonts.get(state.japaneseFont);
   const missingJapanese = !japaneseFont() || (state.japaneseFont && !importedJapanese?.face);
-  const missingLatin = !latinFont() && usesLatinFont(layers);
-  setOutputDisabled(missingJapanese || missingLatin || invalid.length > 0, missingJapanese || missingLatin);
+  const missingLatin = !latinFace(state.latinFont) && usesLatinFont(layers);
+  const missingChars = [...new Set(invalid.flatMap(item => elements[item.id].unsupported))];
+  const languageStatus = missingChars.length ? loadingStatus : "";
+  const fontsUnavailable = Boolean(missingJapanese || missingLatin || languageStatus || missingChars.length);
+  setOutputDisabled(fontsUnavailable || invalid.length > 0, fontsUnavailable);
   byId("save-project").disabled = false;
   const activeFont = activeLatinFont();
   for (const select of [controls.latinFont, controls.itemLatinFont]) {
@@ -1815,7 +1828,9 @@ function render() {
     });
   const visibleElements = Object.fromEntries(layers.map(item => [item.id, elements[item.id]]));
   controls.selectionStatus.textContent = selected && japaneseFont() && selectionCount() <= 1 ? warningsFor(selected.id, template, visibleElements, frame) : "";
-  if (state.japaneseFont && !importedJapanese?.face) {
+  if (languageStatus) {
+    controls.fontStatus.textContent = languageStatus;
+  } else if (state.japaneseFont && !importedJapanese?.face) {
     controls.fontStatus.textContent = importedJapanese?.failed
       ? "保存した日本語書体を読み込めませんでした。板面の書体設定で読み込み直すか、標準の書体を選んでください。"
       : "保存した日本語書体を読み込んでいます。";
@@ -1823,6 +1838,8 @@ function render() {
     controls.fontStatus.textContent = fontsLoading
       ? "書体を読み込んでいます。"
       : `${missingJapanese ? "日本語" : "英数字"}の書体を読み込めませんでした。ページを再読み込みしてください。`;
+  } else if (missingChars.length) {
+    controls.fontStatus.textContent = "選択した書体にない文字：" + missingChars.join(" ");
   } else {
     controls.fontStatus.textContent = invalid.length
       ? `${invalid.map(itemLabel).join("、")}の位置や文字を調整すると、画像を書き出せます。`
@@ -4592,6 +4609,13 @@ for (const [key, name] of Object.entries(latinFontNames)) {
   controls.latinFont.add(new Option(name, key));
   controls.itemLatinFont.add(new Option(name, key));
 }
+byId("item-language").addEventListener("change", event => {
+  const item = selectedItem();
+  if (!item) return;
+  if (event.target.value) item.language = event.target.value;
+  else delete item.language;
+  refresh();
+});
 controls.latinFont.addEventListener("change", () => {
   const key = controls.latinFont.value;
   if (!latinFace(key)) return;
